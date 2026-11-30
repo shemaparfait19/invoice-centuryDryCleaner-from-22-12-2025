@@ -5,8 +5,7 @@
 // scarce resource, not the photos themselves (each is ~4 KB).
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
-import { ArrowLeft, Images, Loader2, RefreshCw, Trash2 } from "lucide-react";
+import { Images, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog,
@@ -26,6 +25,7 @@ import {
   listAllInvoicePhotos,
   type InvoicePhotoWithInvoice,
 } from "@/lib/invoice-photos";
+import { TopNav } from "@/components/top-nav";
 
 interface PhotoGroup {
   invoiceId: string;
@@ -133,14 +133,7 @@ export default function PhotosPage() {
 
   return (
     <div className="min-h-screen bg-background">
-      <div className="container mx-auto px-4 pt-4">
-        <Link href="/">
-          <Button variant="ghost" size="sm" className="flex items-center gap-2">
-            <ArrowLeft className="h-4 w-4" />
-            Back
-          </Button>
-        </Link>
-      </div>
+      <TopNav activePath="/photos" />
 
       <div className="container mx-auto flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">

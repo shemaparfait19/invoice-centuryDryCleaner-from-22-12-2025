@@ -1,12 +1,12 @@
 "use client";
 
-import jsPDF from "jspdf";
-import html2canvas from "html2canvas";
+import type jsPDF from "jspdf";
 import type { Invoice } from "./types";
 import { createDateFolder } from "./utils";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { InvoicePrint } from "@/components/invoice-print";
+import { renderElementToPdf } from "./pdf-pagination";
 import { formatCurrency } from "./utils";
 
 async function buildInvoicePdf(
@@ -25,36 +25,27 @@ async function buildInvoicePdf(
   const root = createRoot(container);
   root.render(React.createElement(InvoicePrint, { invoice }));
 
-  // Wait a tick for layout/fonts
-  await new Promise((r) =>
-    requestAnimationFrame(() => requestAnimationFrame(r))
-  );
-
-  const canvas = await html2canvas(container, {
-    // 1.5x is plenty sharp for an A4 invoice and keeps the source canvas
-    // (and therefore the embedded image) far smaller than a 2x render.
-    scale: 1.5,
-    useCORS: true,
-    allowTaint: true,
-    backgroundColor: "#ffffff",
+  // Wait a tick for layout/fonts. A hidden or minimised tab never fires rAF,
+  // so a timer fallback keeps the download working there too.
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    };
+    requestAnimationFrame(() => requestAnimationFrame(finish));
+    setTimeout(finish, 250);
   });
+
+  // A normal invoice fits on one A4 page. If a very long invoice overflows,
+  // the shared helper adds pages at row/block boundaries instead of letting
+  // the bottom of the content fall off the page.
+  const pdf = await renderElementToPdf(container, { scale: 1.5 });
 
   root.unmount();
   document.body.removeChild(container);
-
-  // Create PDF sized to A4, with PDF-level stream compression enabled.
-  const pdf = new jsPDF({
-    orientation: "p",
-    unit: "mm",
-    format: "a4",
-    compress: true,
-  });
-  const imgWidth = 210;
-  const imgHeight = (canvas.height * imgWidth) / canvas.width;
-  // JPEG instead of lossless PNG cuts the embedded image from several MB
-  // down to a couple hundred KB; quality 0.85 keeps text/borders crisp.
-  const imgData = canvas.toDataURL("image/jpeg", 0.85);
-  pdf.addImage(imgData, "JPEG", 0, 0, imgWidth, imgHeight, undefined, "FAST");
 
   const dateFolder = createDateFolder();
   const safeClientName = invoice.client.name

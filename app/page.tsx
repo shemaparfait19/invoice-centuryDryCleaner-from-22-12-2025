@@ -15,20 +15,15 @@ import {
   FileText,
   Users,
   TrendingUp,
-  Download,
   Database,
   Bell,
   CheckCircle2,
   Banknote,
   CalendarClock,
-  MoreHorizontal,
-  Tag,
-  Images,
 } from "lucide-react";
 import { InvoiceForm } from "@/components/invoice-form";
 import { InvoiceList } from "@/components/invoice-list";
 import { ClientManagement } from "@/components/client-management";
-import { DailyReport } from "@/components/daily-report";
 import { LoadingSpinner } from "@/components/loading-spinner";
 import { DatabaseSetup } from "@/components/database-setup";
 import { PickupNotifications } from "@/components/pickup-notifications";
@@ -43,29 +38,31 @@ import { InvoicePrint } from "@/components/invoice-print";
 import { InvoicePhotosWithItems } from "@/components/invoice-photos";
 import { InvoiceMobilePreview } from "@/components/invoice-mobile-preview";
 import type { Invoice } from "@/lib/types";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { LogOut, User as UserIcon } from "lucide-react";
 import { AdvancedReports } from "@/components/advanced-reports";
 import { RecentCompleted } from "@/components/recent-completed";
+import { TopNav, type AppView } from "@/components/top-nav";
 
-type View =
-  | "dashboard"
-  | "create-invoice"
-  | "invoices"
-  | "recent-completed"
-  | "recent-paid"
-  | "clients"
-  | "reports"
-  | "setup";
+const VIEWS: AppView[] = [
+  "dashboard",
+  "invoices",
+  "clients",
+  "reports",
+  "recent-completed",
+  "recent-paid",
+  "setup",
+];
 
 export default function HomePage() {
-  const [currentView, setCurrentView] = useState<View>("dashboard");
+  const [currentView, setCurrentView] = useState<AppView>("dashboard");
   const [editingInvoice, setEditingInvoice] = useState<string | null>(null);
+
+  // Opened from another page (e.g. /?view=invoices) — land on that section.
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get("view");
+    if (requested && VIEWS.includes(requested as AppView)) {
+      setCurrentView(requested as AppView);
+    }
+  }, []);
   const [viewInvoice, setViewInvoice] = useState<Invoice | null>(null);
   const dismissViewInvoice = useModalDismiss(Boolean(viewInvoice), () =>
     setViewInvoice(null)
@@ -495,125 +492,11 @@ export default function HomePage() {
       {/* Pickup Notifications - Fixed position overlay */}
       <PickupNotifications />
 
-      <nav className="border-b">
-        <div className="container mx-auto px-4 py-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between space-y-4 sm:space-y-0">
-            <h1 className="text-xl font-bold">Century Dry Cleaner</h1>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant={currentView === "dashboard" ? "default" : "ghost"}
-                onClick={() => setCurrentView("dashboard")}
-                size="sm"
-                className="flex-1 sm:flex-none"
-              >
-                Dashboard
-                {pickupNotifications.length > 0 && (
-                  <span className="ml-2 bg-orange-500 text-white text-xs rounded-full px-2 py-0.5">
-                    {pickupNotifications.length}
-                  </span>
-                )}
-              </Button>
-              <Button
-                variant={currentView === "invoices" ? "default" : "ghost"}
-                onClick={() => setCurrentView("invoices")}
-                size="sm"
-                className="flex-1 sm:flex-none"
-              >
-                Invoices
-              </Button>
-              <Button
-                variant={currentView === "clients" ? "default" : "ghost"}
-                onClick={() => setCurrentView("clients")}
-                size="sm"
-                className="flex-1 sm:flex-none"
-              >
-                Clients
-              </Button>
-              <Button
-                variant={currentView === "reports" ? "default" : "ghost"}
-                onClick={() => setCurrentView("reports")}
-                size="sm"
-                className="flex-1 sm:flex-none"
-              >
-                Reports
-              </Button>
-              <Link href="/products">
-                <Button variant="ghost" size="sm" className="flex-1 sm:flex-none">
-                  Products
-                </Button>
-              </Link>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="flex-1 sm:flex-none"
-                  >
-                    <MoreHorizontal className="h-4 w-4 mr-1" />
-                    More
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56">
-                  <DropdownMenuItem
-                    onClick={() => setCurrentView("recent-completed")}
-                  >
-                    <CheckCircle2 className="h-4 w-4 mr-2" /> Completed
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => setCurrentView("recent-paid")}>
-                    <Banknote className="h-4 w-4 mr-2" /> Paid
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <Link href="/pickups" className="flex items-center w-full">
-                      <CalendarClock className="h-4 w-4 mr-2" /> Pickup Schedule
-                      {urgentPickupsCount > 0 && (
-                        <span className="ml-auto bg-red-500 text-white text-xs rounded-full px-2 py-0.5">
-                          {urgentPickupsCount}
-                        </span>
-                      )}
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <Link href="/daily-report" className="flex items-center w-full">
-                      <FileText className="h-4 w-4 mr-2" /> Daily Cash Report
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <Link href="/items" className="flex items-center w-full">
-                      <Tag className="h-4 w-4 mr-2" /> Items &amp; categories
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <Link href="/photos" className="flex items-center w-full">
-                      <Images className="h-4 w-4 mr-2" /> Clothes photos
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => setCurrentView("setup")}>
-                    <Database className="h-4 w-4 mr-2" /> Setup
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              {currentUserPhone && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="outline" size="sm" className="w-full sm:w-auto">
-                      <UserIcon className="h-4 w-4 mr-2" />
-                      <span className="hidden sm:inline">
-                        {currentUserName || currentUserPhone}
-                      </span>
-                      <span className="sm:hidden">Account</span>
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => signOut()}>
-                      <LogOut className="h-4 w-4 mr-2" /> Sign out
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-            </div>
-          </div>
-        </div>
-      </nav>
+      <TopNav
+        activeView={currentView}
+        onSelectView={setCurrentView}
+        onNewInvoice={handleNewInvoice}
+      />
 
       <main className="container mx-auto px-4 py-4 sm:py-8">{renderContent()}</main>
       {viewInvoice && (

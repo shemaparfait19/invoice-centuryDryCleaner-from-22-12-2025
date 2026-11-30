@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { useSupabaseStore } from "@/lib/supabase-store";
 import { formatCurrency, formatTime } from "@/lib/utils";
 import type { Invoice } from "@/lib/types";
@@ -10,13 +9,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/loading-spinner";
 import {
-  ArrowLeft,
   Phone,
   Clock,
   CheckCircle2,
   User,
   RefreshCw,
 } from "lucide-react";
+import { TopNav } from "@/components/top-nav";
 
 type Urgency = "overdue" | "due-soon" | "today" | "upcoming" | "completed";
 
@@ -134,17 +133,18 @@ export default function PickupSchedulePage() {
 
   return (
     <div className="min-h-screen bg-background">
-      <nav className="border-b">
-        <div className="container mx-auto px-4 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <Link href="/">
-              <Button variant="ghost" size="icon">
-                <ArrowLeft className="h-5 w-5" />
-              </Button>
-            </Link>
-            <h1 className="text-xl font-bold">Pickup Schedule</h1>
+      <TopNav activePath="/pickups" />
+
+      <main className="container mx-auto px-4 py-6 space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h1 className="text-xl font-bold">Pickup schedule</h1>
+            <p className="text-sm text-muted-foreground">
+              Every scheduled pickup, soonest first. Color shows how urgent it
+              is.
+            </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {overdueCount > 0 && (
               <Badge className="bg-red-600 text-white border-transparent">
                 {overdueCount} overdue
@@ -162,22 +162,14 @@ export default function PickupSchedulePage() {
             >
               <RefreshCw className="h-4 w-4" />
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowCompleted((v) => !v)}
+            >
+              {showCompleted ? "Hide" : "Show"} picked-up
+            </Button>
           </div>
-        </div>
-      </nav>
-
-      <main className="container mx-auto px-4 py-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <p className="text-sm text-muted-foreground">
-            Every scheduled pickup, soonest first. Color shows how urgent it is.
-          </p>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setShowCompleted((v) => !v)}
-          >
-            {showCompleted ? "Hide" : "Show"} picked-up
-          </Button>
         </div>
 
         {scheduled.length === 0 ? (

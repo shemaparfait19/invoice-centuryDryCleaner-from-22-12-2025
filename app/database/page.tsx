@@ -4,8 +4,7 @@
 // linked from the dashboard or the More menu.
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
-import { ArrowLeft, Database, RefreshCw } from "lucide-react";
+import { Database, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DATABASE_LIMIT_BYTES,
@@ -17,6 +16,7 @@ import {
   loadDatabaseUsage,
   type DatabaseUsage,
 } from "@/lib/database-stats";
+import { TopNav } from "@/components/top-nav";
 
 export default function DatabasePage() {
   const [usage, setUsage] = useState<DatabaseUsage | null>(null);
@@ -55,14 +55,7 @@ export default function DatabasePage() {
 
   return (
     <div className="min-h-screen bg-background">
-      <div className="container mx-auto px-4 pt-4">
-        <Link href="/">
-          <Button variant="ghost" size="sm" className="flex items-center gap-2">
-            <ArrowLeft className="h-4 w-4" />
-            Back
-          </Button>
-        </Link>
-      </div>
+      <TopNav activePath="/database" />
 
       <div className="container mx-auto flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
