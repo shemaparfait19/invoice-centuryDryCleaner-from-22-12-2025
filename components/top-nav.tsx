@@ -297,18 +297,18 @@ export function TopNav({ activeView, activePath, onSelectView, onNewInvoice }: T
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="sm" className="h-9 gap-2 px-2">
                   <span className="flex h-7 w-7 items-center justify-center rounded-full bg-muted text-xs font-semibold uppercase">
-                    {(currentUserName || currentUserPhone).slice(0, 2)}
+                    {(currentUserName || "Staff").slice(0, 2)}
                   </span>
                   <span className="hidden max-w-[10rem] truncate text-sm font-medium lg:inline">
-                    {currentUserName || currentUserPhone}
+                    {currentUserName || "Staff"}
                   </span>
                   <ChevronDown className="hidden h-3.5 w-3.5 text-muted-foreground lg:block" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56">
                 <DropdownMenuLabel>
+                  {/* Never reveal the signed-in phone number in the UI. */}
                   <p className="text-sm font-medium">{currentUserName || "Staff"}</p>
-                  <p className="text-xs font-normal text-muted-foreground">{currentUserPhone}</p>
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => signOut()}>
@@ -370,14 +370,13 @@ export function TopNav({ activeView, activePath, onSelectView, onNewInvoice }: T
                   className="flex w-full items-center gap-2 text-sm font-medium"
                 >
                   <span className="flex h-7 w-7 items-center justify-center rounded-full bg-muted text-xs font-semibold uppercase">
-                    {(currentUserName || currentUserPhone).slice(0, 2)}
+                    {(currentUserName || "Staff").slice(0, 2)}
                   </span>
-                  <span className="truncate">{currentUserName || currentUserPhone}</span>
+                  <span className="truncate">{currentUserName || "Staff"}</span>
                   <ChevronDown className="ml-auto h-4 w-4 text-muted-foreground" />
                 </button>
                 {mobileAccountOpen && (
                   <div className="mt-2 space-y-1">
-                    <p className="px-1 text-xs text-muted-foreground">{currentUserPhone}</p>
                     <Button
                       variant="outline"
                       size="sm"

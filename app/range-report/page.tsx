@@ -258,6 +258,10 @@ export default function RangeReportPage() {
                 The start date must be on or before the end date.
               </p>
             )}
+            <p className="text-xs text-muted-foreground">
+              Only invoices created inside these dates are listed. A bill from an
+              earlier period is not carried over, so widen the range to include it.
+            </p>
           </CardContent>
         </Card>
 
