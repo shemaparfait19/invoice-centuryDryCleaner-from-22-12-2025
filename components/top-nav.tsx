@@ -12,6 +12,7 @@ import {
   Banknote,
   BarChart3,
   Bell,
+  Boxes,
   CalendarClock,
   CalendarRange,
   CheckCircle2,
@@ -81,6 +82,7 @@ const MONEY: Dest[] = [
   { key: "range-report", label: "Sales & debt report", icon: CalendarRange, href: "/range-report" },
   { key: "daily-report", label: "Daily cash report", icon: Receipt, href: "/daily-report" },
   { key: "products", label: "Products", icon: ShoppingBag, href: "/products" },
+  { key: "stock", label: "Product stock", icon: Boxes, href: "/stock" },
   { key: "items", label: "Items & categories", icon: Tag, href: "/items" },
 ];
 

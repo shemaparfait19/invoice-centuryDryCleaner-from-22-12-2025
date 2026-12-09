@@ -17,6 +17,7 @@ import { lookupItemName } from "@/lib/item-catalog";
 import { loadItemCatalog } from "@/lib/item-catalog-db";
 import { toast } from "@/hooks/use-toast";
 import { fetchDailyCashReport, parseLocalYmd } from "@/lib/daily-cash-report";
+import { fetchStock, type StockRow } from "@/lib/product-stock";
 import {
   buildReport,
   classifyInvoice,
@@ -249,6 +250,9 @@ function money(value: number): string {
 export function DailyCashReport() {
   const [selectedDate, setSelectedDate] = useState(getLocalDateString());
   const [loadedDate, setLoadedDate] = useState<string | null>(null);
+  // Product stock for the report day. Empty until /stock has been set up, in
+  // which case the report prints exactly as it did before.
+  const [stockRows, setStockRows] = useState<StockRow[]>([]);
   const [data, setData] = useState<DailyCashReportData | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -261,6 +265,10 @@ export function DailyCashReport() {
       const result = await fetchDailyCashReport(ymd);
       setData(result);
       setLoadedDate(ymd);
+      // Stock is extra information: if it cannot load, the report still prints.
+      fetchStock(ymd)
+        .then((stock) => setStockRows(stock.rows))
+        .catch(() => setStockRows([]));
     } catch (error: any) {
       setData(null);
       setLoadedDate(null);
@@ -792,6 +800,36 @@ export function DailyCashReport() {
                 GRAND TOTAL RECEIVED: {formatCurrency(grandTotal)}
               </p>
             </div>
+
+            {stockRows.length > 0 && (
+              <>
+                <h3 className="mb-1 mt-5 font-bold">4. PRODUCT STOCK</h3>
+                <table className="w-full border-collapse text-sm">
+                  <thead>
+                    <tr>
+                      <th className={`${cell} text-left`}>Product</th>
+                      <th className={`${cell} text-right`}>Opening</th>
+                      <th className={`${cell} text-right`}>Made</th>
+                      <th className={`${cell} text-right`}>Sold / used</th>
+                      <th className={`${cell} text-right`}>Closing</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {stockRows.map((row) => (
+                      <tr key={row.name}>
+                        <td className={cell}>{row.name}</td>
+                        <td className={`${cell} text-right`}>{row.opening}</td>
+                        <td className={`${cell} text-right`}>{row.made}</td>
+                        <td className={`${cell} text-right`}>{row.sold}</td>
+                        <td className={`${cell} text-right font-bold`}>
+                          {row.closing}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            )}
 
             <div className="mt-8 space-y-5 text-sm">
               <div className="flex flex-wrap items-end justify-between gap-6">
