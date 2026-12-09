@@ -916,7 +916,7 @@ export function ProductSales() {
                             event.stopPropagation();
                             startEdit(sale);
                           }}
-                          className="mr-2 text-muted-foreground hover:text-foreground"
+                          className="mr-2 rounded p-1 text-primary hover:bg-accent"
                         >
                           <Pencil className="h-4 w-4" />
                         </button>
@@ -1170,7 +1170,7 @@ export function ProductSales() {
                             event.stopPropagation();
                             startEdit(sale);
                           }}
-                            className="mr-2 text-muted-foreground hover:text-foreground"
+                            className="mr-2 rounded p-1 text-primary hover:bg-accent"
                           >
                             <Pencil className="h-4 w-4" />
                           </button>
@@ -1399,7 +1399,7 @@ export function ProductSales() {
                             event.stopPropagation();
                             startEdit(sale);
                           }}
-                          className="mr-2 text-muted-foreground hover:text-foreground"
+                          className="mr-2 rounded p-1 text-primary hover:bg-accent"
                         >
                           <Pencil className="h-4 w-4" />
                         </button>

@@ -25,7 +25,6 @@ import {
   Menu,
   Plus,
   Receipt,
-  Shirt,
   ShoppingBag,
   Tag,
   User as UserIcon,
@@ -175,9 +174,14 @@ export function TopNav({ activeView, activePath, onSelectView, onNewInvoice }: T
     <header className="no-print sticky top-0 z-40 border-b bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
       <div className="container mx-auto flex h-16 items-center gap-3 px-4">
         <Link href="/" className="flex shrink-0 items-center gap-2.5" onClick={() => setMobileOpen(false)}>
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
-            <Shirt className="h-5 w-5" />
-          </span>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/logo.png"
+            alt="Century Cleaning Agency"
+            width={36}
+            height={36}
+            className="h-9 w-9 shrink-0 rounded-full"
+          />
           <span className="hidden flex-col leading-none sm:flex">
             <span className="text-[15px] font-semibold tracking-tight">Century</span>
             <span className="mt-1 text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
@@ -197,7 +201,7 @@ export function TopNav({ activeView, activePath, onSelectView, onNewInvoice }: T
                 "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
                 isActive(dest)
                   ? "bg-primary/10 text-primary"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                  : "text-slate-700 hover:bg-accent hover:text-primary"
               )}
             >
               <dest.icon className="h-4 w-4" />
@@ -210,7 +214,7 @@ export function TopNav({ activeView, activePath, onSelectView, onNewInvoice }: T
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-9 gap-1.5 px-3 text-sm font-medium text-muted-foreground hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground"
+                className="h-9 gap-1.5 px-3 text-sm font-medium text-slate-700 hover:text-primary data-[state=open]:bg-accent data-[state=open]:text-primary"
               >
                 More
                 <ChevronDown className="h-3.5 w-3.5" />

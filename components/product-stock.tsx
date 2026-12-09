@@ -177,7 +177,7 @@ export function ProductStock() {
               </select>
               <p className="mt-1 text-xs text-muted-foreground">
                 Each size is its own product — add missing ones on{" "}
-                <Link href="/items" className="underline">
+                <Link href="/items" className="text-primary underline">
                   Items &amp; categories
                 </Link>
                 .
