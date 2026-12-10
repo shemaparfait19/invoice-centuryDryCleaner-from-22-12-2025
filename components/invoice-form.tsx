@@ -89,6 +89,9 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
   // lingers over the Quantity/Unit Price fields beneath it.
   const [activeItemSuggestion, setActiveItemSuggestion] = useState<number | null>(null);
   const clientInputRef = useRef<HTMLInputElement | null>(null);
+  // Set when a save was refused because an item has no price, so the empty
+  // price fields stay marked red until they are filled in.
+  const [showPriceErrors, setShowPriceErrors] = useState(false);
 
   // Payment lines for a brand-new invoice — lets the client split between
   // methods (part cash, part MoMo) and/or pay only part of the total up
@@ -341,6 +344,27 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
           });
           return;
         }
+      }
+
+      // An invoice saved with no money on it is almost always a forgotten
+      // price: stop, take the user to the first empty price and mark it.
+      const zeroIndex = data.items.findIndex(
+        (item) => !(Number(item.unitPrice) > 0)
+      );
+      if (zeroIndex !== -1) {
+        setShowPriceErrors(true);
+        toast({
+          title: "The price is RF 0",
+          description:
+            data.items.length > 1
+              ? `Item ${zeroIndex + 1} has no price. Enter the amount before saving.`
+              : "Enter the amount before saving.",
+          variant: "destructive",
+        });
+        const field = document.getElementById(`unit-price-${zeroIndex}`);
+        field?.scrollIntoView({ behavior: "smooth", block: "center" });
+        window.setTimeout(() => (field as HTMLInputElement | null)?.focus(), 350);
+        return;
       }
 
       // Find or create client. Match loosely on phone (ignoring
@@ -742,13 +766,30 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
                   <div>
                     <Label>Unit Price (RWF)</Label>
                     <Input
+                      id={`unit-price-${index}`}
                       type="number"
                       {...form.register(`items.${index}.unitPrice`, {
                         valueAsNumber: true,
                       })}
                       min="0"
                       step="0.01"
+                      aria-invalid={
+                        showPriceErrors &&
+                        !(Number(form.watch(`items.${index}.unitPrice`)) > 0)
+                      }
+                      className={
+                        showPriceErrors &&
+                        !(Number(form.watch(`items.${index}.unitPrice`)) > 0)
+                          ? "border-red-500 ring-2 ring-red-500/30 focus-visible:ring-red-500"
+                          : undefined
+                      }
                     />
+                    {showPriceErrors &&
+                      !(Number(form.watch(`items.${index}.unitPrice`)) > 0) && (
+                        <p className="mt-1 text-sm font-medium text-red-600">
+                          The price is RF 0 — enter the amount.
+                        </p>
+                      )}
                   </div>
                 </div>
                 <div className="flex justify-end">
