@@ -595,7 +595,19 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
               <Label htmlFor="clientPhone">Phone Number</Label>
               <Input
                 id="clientPhone"
-                {...form.register("clientPhone")}
+                type="tel"
+                {...form.register("clientPhone", {
+                  // Rwandan mobiles: 078/079/072/073... becomes +25078...
+                  onChange: (e) => {
+                    const value: string = e.target.value;
+                    const prefixed = value.replace(/^0(7[2389])/, "+250$1");
+                    if (prefixed !== value) {
+                      form.setValue("clientPhone", prefixed, {
+                        shouldValidate: true,
+                      });
+                    }
+                  },
+                })}
                 placeholder="+250XXXXXXXXX"
               />
               {form.formState.errors.clientPhone && (
