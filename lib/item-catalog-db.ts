@@ -20,6 +20,21 @@ import {
 
 export const ITEM_CATALOG_SQL = "scripts/add-item-catalog.sql";
 export const ITEM_CATEGORIES_SQL = "scripts/add-item-categories.sql";
+export const PRODUCT_SIZES_SQL = "scripts/add-product-sizes.sql";
+
+// One size a product is sold in, e.g. "1L" at 1,500. price null = not set.
+export interface ProductSize {
+  label: string;
+  price: number | null;
+}
+
+// What a product starts with on the edit form before anything is saved.
+export const DEFAULT_PRODUCT_SIZES: ProductSize[] = [
+  { label: "Box", price: null },
+  { label: "Ijerekani", price: null },
+  { label: "Akabido 5L", price: null },
+  { label: "1L", price: null },
+];
 
 const TABLE = "item_catalog";
 const CATEGORY_TABLE = "item_categories";
@@ -29,12 +44,15 @@ export interface CatalogRecord {
   name: string;
   category: ItemCategory;
   aliases: string[];
+  sizes: ProductSize[];
 }
 
 export interface CatalogItemInput {
   name: string;
   category: ItemCategory;
   aliases: string[];
+  // Left out when the sizes column does not exist yet.
+  sizes?: ProductSize[];
 }
 
 export interface CategoryRecord {
@@ -60,6 +78,7 @@ let loaded = false;
 let categoriesLoaded = false;
 let missingTable = false;
 let missingCategoryTable = false;
+let missingSizesColumn = false;
 let inflight: Promise<CatalogRecord[]> | null = null;
 
 function normalizeKind(value: unknown): CategoryKind {
@@ -71,6 +90,25 @@ function normalizeCategory(value: unknown): string {
   return key || "dry_cleaning";
 }
 
+export function cleanSizes(input: unknown): ProductSize[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const sizes: ProductSize[] = [];
+  for (const entry of input as any[]) {
+    const label = String(entry?.label ?? "").trim();
+    if (!label || seen.has(label.toLowerCase())) continue;
+    seen.add(label.toLowerCase());
+    const price = Number(entry?.price);
+    sizes.push({
+      label,
+      price: entry?.price === null || entry?.price === "" || !(price > 0)
+        ? null
+        : Math.round(price),
+    });
+  }
+  return sizes;
+}
+
 function toRecord(row: any): CatalogRecord {
   return {
     id: String(row.id),
@@ -79,6 +117,7 @@ function toRecord(row: any): CatalogRecord {
     aliases: Array.isArray(row.aliases)
       ? row.aliases.map((alias: unknown) => String(alias)).filter(Boolean)
       : [],
+    sizes: cleanSizes(row.sizes),
   };
 }
 
@@ -125,6 +164,27 @@ export function itemCategoriesTableMissing(): boolean {
   return missingCategoryTable;
 }
 
+// True until scripts/add-product-sizes.sql has been run.
+export function productSizesColumnMissing(): boolean {
+  return missingSizesColumn;
+}
+
+// The sizes of one item, by name or alias-free exact name.
+export function sizesFor(name: string): ProductSize[] {
+  const key = name.trim().toLowerCase();
+  return records.find((record) => record.name.toLowerCase() === key)?.sizes || [];
+}
+
+function columns(): string {
+  return missingSizesColumn
+    ? "id, name, category, aliases"
+    : "id, name, category, aliases, sizes";
+}
+
+function isMissingSizes(error: any): boolean {
+  return /sizes/i.test(messageOf(error)) && /column|schema cache/i.test(messageOf(error));
+}
+
 // Fetch the categories once per page load. force=true re-reads after a change.
 export async function loadItemCategories(
   force = false
@@ -169,10 +229,16 @@ export async function loadItemCatalog(force = false): Promise<CatalogRecord[]> {
     // Categories decide how each item is counted, so load them first.
     await loadItemCategories(force);
 
-    const { data, error } = await db
+    let { data, error } = await db
       .from(TABLE)
-      .select("id, name, category, aliases")
+      .select(columns())
       .order("name");
+
+    // Before the sizes migration the list still loads, just without sizes.
+    if (error && !missingSizesColumn && isMissingSizes(error)) {
+      missingSizesColumn = true;
+      ({ data, error } = await db.from(TABLE).select(columns()).order("name"));
+    }
 
     if (error) {
       missingTable = looksMissing(error);
@@ -226,6 +292,9 @@ function validate(input: CatalogItemInput): CatalogItemInput {
     name,
     category: normalizeCategory(input.category),
     aliases: cleanAliases(input.aliases),
+    ...(input.sizes !== undefined && !missingSizesColumn
+      ? { sizes: cleanSizes(input.sizes) }
+      : {}),
   };
 }
 
@@ -284,7 +353,7 @@ export async function createCatalogItem(
   const { data, error } = await db
     .from(TABLE)
     .insert(payload)
-    .select("id, name, category, aliases")
+    .select(columns())
     .single();
   if (error) throw translated(error);
   await loadItemCatalog(true);
@@ -300,7 +369,7 @@ export async function updateCatalogItem(
     .from(TABLE)
     .update(payload)
     .eq("id", id)
-    .select("id, name, category, aliases")
+    .select(columns())
     .single();
   if (error) throw translated(error);
   await loadItemCatalog(true);

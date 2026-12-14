@@ -155,7 +155,8 @@ export async function fetchStock(
     apply(keyOf(p.productName), p.quantity, new Date(p.madeAt).getTime(), 1);
   }
   for (const s of sales) {
-    const k = keyOf(String(s.description || ""));
+    // "Omo (1L)" is a size of Omo: it comes out of Omo's stock.
+    const k = keyOf(String(s.description || "").replace(/\s*\([^)]*\)\s*$/, ""));
     const start = first.get(k);
     if (!start) continue; // not a tracked product
     const ms = new Date(s.sold_at).getTime();

@@ -418,16 +418,38 @@ export async function updateExtraSale(
   if (error) throw new Error(error.message);
 }
 
-// The newest product/extra sales, for the past-records list on the products
-// route.
+// Product/extra sales for the products route, newest first. With no filter it
+// is the newest `limit` sales; fromIso/toIso narrow it to a period and query
+// matches the product name (and the client name once those columns exist).
+export interface ExtraSaleFilter {
+  limit: number;
+  fromIso?: string;
+  toIso?: string;
+  query?: string;
+  searchClients?: boolean;
+}
+
 export async function fetchExtraSaleHistory(
-  limit: number
+  filter: number | ExtraSaleFilter
 ): Promise<ReportExtraSale[]> {
-  const { data, error } = await supabase
+  const options: ExtraSaleFilter =
+    typeof filter === "number" ? { limit: filter } : filter;
+  let request = supabase
     .from("extra_sales")
     .select("*")
     .order("sold_at", { ascending: false })
-    .limit(limit);
+    .limit(options.limit);
+  if (options.fromIso) request = request.gte("sold_at", options.fromIso);
+  if (options.toIso) request = request.lte("sold_at", options.toIso);
+  // Commas and brackets would break PostgREST's or() syntax.
+  const query = (options.query || "").replace(/[,()*%]/g, " ").trim();
+  if (query) {
+    const pattern = `%${query}%`;
+    request = options.searchClients
+      ? request.or(`description.ilike.${pattern},client_name.ilike.${pattern}`)
+      : request.ilike("description", pattern);
+  }
+  const { data, error } = await request;
   if (error) throw new Error(error.message);
   const rows = (data || []) as any[];
 
@@ -516,16 +538,40 @@ export interface UnpaidExtraSale {
   balance: number;
 }
 
+// Every product sale that still owes money, oldest first, whatever day it was
+// sold. beforeIso (optional) keeps only sales made before that moment.
 export async function fetchUnpaidExtraSales(
-  beforeIso: string
+  beforeIso?: string
 ): Promise<UnpaidExtraSale[]> {
-  const { data, error } = await supabase
+  let request = supabase
     .from("extra_sales")
-    .select("*")
-    .lt("sold_at", beforeIso)
+    .select(
+      "id, sold_at, category, description, quantity, total_price, amount_paid_cash, amount_paid_momo, client_id, client_name"
+    )
     .order("sold_at", { ascending: true });
+  if (beforeIso) request = request.lt("sold_at", beforeIso);
+  let { data, error } = await request;
+  // Before scripts/add-extra-sale-client.sql the client columns are missing.
+  if (error && /client_/i.test(error.message)) {
+    let fallback = supabase
+      .from("extra_sales")
+      .select(
+        "id, sold_at, category, description, quantity, total_price, amount_paid_cash, amount_paid_momo"
+      )
+      .order("sold_at", { ascending: true });
+    if (beforeIso) fallback = fallback.lt("sold_at", beforeIso);
+    ({ data, error } = (await fallback) as any);
+  }
   if (error) throw new Error(error.message);
-  const sales = (data || []) as any[];
+  // Only sales not settled at the counter can still owe; asking for the
+  // payments of those alone keeps the request short as the shop grows.
+  const sales = ((data || []) as any[]).filter(
+    (sale) =>
+      Number(sale.total_price || 0) -
+        Number(sale.amount_paid_cash || 0) -
+        Number(sale.amount_paid_momo || 0) >
+      0.5
+  );
   if (sales.length === 0) return [];
 
   const collected = new Map<string, number>();

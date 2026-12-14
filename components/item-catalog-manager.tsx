@@ -43,12 +43,17 @@ import {
   itemCategoriesTableMissing,
   loadItemCatalog,
   loadItemCategories,
+  productSizesColumnMissing,
+  DEFAULT_PRODUCT_SIZES,
+  PRODUCT_SIZES_SQL,
   updateCatalogItem,
   updateItemCategory,
   type CatalogRecord,
   type CategoryRecord,
 } from "@/lib/item-catalog-db";
 import { toast } from "@/hooks/use-toast";
+import { ProductSizesDialog, SizeChips } from "@/components/product-sizes-dialog";
+import { categoryKind as kindOfCategory } from "@/lib/item-catalog";
 
 const aliasesText = (record: CatalogRecord) => record.aliases.join(", ");
 
@@ -86,6 +91,9 @@ export function ItemCatalogManager() {
   const [editCategoryKind, setEditCategoryKind] =
     useState<CategoryKind>("dry_cleaning");
 
+  const [sizesRecord, setSizesRecord] = useState<CatalogRecord | null>(null);
+  const [sizesMissing, setSizesMissing] = useState(false);
+
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
 
@@ -98,6 +106,7 @@ export function ItemCatalogManager() {
       setCategories(categoryRows);
       setMissingTable(itemCatalogTableMissing());
       setMissingCategories(itemCategoriesTableMissing());
+      setSizesMissing(productSizesColumnMissing());
     } catch (error: any) {
       toast({
         title: "Could not load the item list",
@@ -152,6 +161,10 @@ export function ItemCatalogManager() {
         name: trimmed,
         category,
         aliases: extraAliases(aliases),
+        // A new product starts with the usual sizes; edit them from Sizes.
+        ...(kindOfCategory(category) === "product"
+          ? { sizes: DEFAULT_PRODUCT_SIZES }
+          : {}),
       });
       const rows = await loadItemCatalog();
       saveCatalog(rows);
@@ -734,6 +747,13 @@ export function ItemCatalogManager() {
           </p>
         </div>
 
+        {sizesMissing && (
+          <p className="mb-2 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800">
+            Sizes (Box, Ijerekani, Akabido 5L, 1L) can&apos;t be saved yet — run{" "}
+            {PRODUCT_SIZES_SQL} in Supabase, then refresh.
+          </p>
+        )}
+
         <p className="mb-2 text-xs text-muted-foreground">
           Pencil changes the row right here · Enter saves · Esc cancels · trash
           deletes straight away.
@@ -746,13 +766,14 @@ export function ItemCatalogManager() {
                 <th className={`${cell} text-left`}>Name</th>
                 <th className={`${cell} text-left`}>Category</th>
                 <th className={`${cell} text-left`}>Also called</th>
+                <th className={`${cell} text-left`}>Sizes</th>
                 <th className={cell} />
               </tr>
             </thead>
             <tbody>
               {visible.length === 0 && (
                 <tr>
-                  <td className={`${cell} text-muted-foreground`} colSpan={4}>
+                  <td className={`${cell} text-muted-foreground`} colSpan={5}>
                     {records.length === 0
                       ? "No items saved yet."
                       : "No items match this search."}
@@ -804,6 +825,9 @@ export function ItemCatalogManager() {
                           className="h-8 min-w-[12rem]"
                         />
                       </td>
+                      <td className={cell}>
+                        <SizeChips sizes={record.sizes} />
+                      </td>
                       <td className={`${cell} whitespace-nowrap text-center`}>
                         <button
                           type="button"
@@ -838,6 +862,22 @@ export function ItemCatalogManager() {
                     <td className={`${cell} text-muted-foreground`}>
                       {record.aliases.length ? record.aliases.join(", ") : "—"}
                     </td>
+                    <td className={cell}>
+                      <button
+                        type="button"
+                        title="Edit the sizes and prices"
+                        onClick={() => setSizesRecord(record)}
+                        disabled={sizesMissing}
+                        className="w-full rounded p-1 text-left hover:bg-muted disabled:cursor-not-allowed"
+                      >
+                        <SizeChips sizes={record.sizes} />
+                        {!sizesMissing && (
+                          <span className="mt-1 block text-xs text-primary">
+                            {record.sizes.length ? "Edit sizes" : "Add sizes"}
+                          </span>
+                        )}
+                      </button>
+                    </td>
                     <td className={`${cell} whitespace-nowrap text-center`}>
                       <button
                         type="button"
@@ -863,6 +903,11 @@ export function ItemCatalogManager() {
           </table>
         </div>
       </div>
+      <ProductSizesDialog
+        record={sizesRecord}
+        onClose={() => setSizesRecord(null)}
+        onSaved={async () => saveCatalog(await loadItemCatalog(true))}
+      />
     </div>
   );
 }

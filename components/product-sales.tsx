@@ -4,8 +4,25 @@
 // sold at the counter, plus hangers / covers and other extras. Everything is
 // recorded here — cash, MoMo, split, or on credit — and stored in Supabase.
 // The daily report only reads it, the same way it reads invoices.
+//
+// The page is laid out for selling: search a product, pick its size (Box,
+// Ijerekani, Akabido 5L, 1L...), and the price fills in. Below it: the last
+// few days grouped by day, who owes the shop (grouped by client name), and a
+// search over every past sale.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  ChevronDown,
+  ChevronRight,
+  Download,
+  FileSpreadsheet,
+  Minus,
+  Plus,
+  RefreshCw,
+  Search,
+  Tag,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,17 +36,16 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  Check,
-  Download,
-  Minus,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Tag,
-  Trash2,
-  X,
-} from "lucide-react";
-import Link from "next/link";
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   ProductSaleReceipt,
   type ProductSaleReceiptData,
@@ -41,44 +57,45 @@ import {
   categoryKind,
   lookupItemCategory,
 } from "@/lib/item-catalog";
-import { loadItemCatalog } from "@/lib/item-catalog-db";
+import { loadItemCatalog, sizesFor } from "@/lib/item-catalog-db";
 import { toast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabase";
 import {
+  addDaysYmd,
   addExtraSale,
   addExtraSalePayment,
   deleteExtraSale,
   extraSaleClientFieldsReady,
   fetchExtraSaleHistory,
-  fetchExtraSalesForDay,
   fetchUnpaidExtraSales,
   getDayRangeIso,
+  parseLocalYmd,
   updateExtraSale,
-  type ReportExtraSale,
   type UnpaidExtraSale,
 } from "@/lib/daily-cash-report";
+import { ProductPicker } from "@/components/product-sales/product-picker";
+import {
+  PRODUCT_OPTIONS_ID,
+  SaleTable,
+  owingOf,
+  totalsOf,
+  type EditValues,
+  type SaleEditor,
+  type SaleRowData,
+} from "@/components/product-sales/sale-table";
 
 type PayMode = "cash" | "momo" | "split" | "credit";
-
-// What the inline editor needs, whether the sale is from this day's table or
-// from the "still owing" list.
-type EditableSale = {
-  id: string;
-  description: string;
-  quantity: number;
-  totalPrice: number;
-  amountPaidCash: number;
-  amountPaidMomo: number;
-  clientName?: string | null;
-};
-
-// Who is buying: a named client or a walk-in with no record.
 type Buyer = "walkin" | "client";
-
 type ClientOption = { id: string; name: string; phone: string };
 
-const money = (value: number) => (value ? formatCurrency(value) : "—");
 const toNumber = (value: string) => Number(value.replace(/[^0-9.]/g, "")) || 0;
+
+const PAY_LABELS: Record<PayMode, string> = {
+  cash: "Cash",
+  momo: "MoMo",
+  split: "Cash + MoMo",
+  credit: "On credit",
+};
 
 // A sale typed for a past day is stamped at midday of that day; a sale typed
 // today is stamped now, so the time on the report is the real one.
@@ -89,10 +106,11 @@ function soldAtFor(ymd: string): string {
 }
 
 // Hangers, covers and other extras are "extra"; the shop's products are
-// "product". The daily report splits them the same way.
+// "product". The daily report splits them the same way. A size in brackets
+// ("Omo (1L)") belongs to the product.
 function categoryFor(description: string): "product" | "extra" {
-  // The item list is the source of truth for what a thing is.
-  const known = lookupItemCategory(description);
+  const name = description.replace(/\s*\([^)]*\)\s*$/, "");
+  const known = lookupItemCategory(name) ?? lookupItemCategory(description);
   if (known) {
     const kind = categoryKind(known);
     return kind === "dry_cleaning" ? "product" : kind;
@@ -104,40 +122,80 @@ function categoryFor(description: string): "product" | "extra" {
     : "product";
 }
 
-const PAY_LABELS: Record<PayMode, string> = {
-  cash: "Cash",
-  momo: "MoMo",
-  split: "Cash + MoMo",
-  credit: "On credit",
+const ymdOf = (iso: string) => {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
+
+function dayLabel(ymd: string): string {
+  const today = getLocalDateString();
+  const pretty = parseLocalYmd(ymd).toLocaleDateString("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "short",
+  });
+  if (ymd === today) return `Today · ${pretty}`;
+  if (ymd === addDaysYmd(today, -1)) return `Yesterday · ${pretty}`;
+  if (ymd === addDaysYmd(today, -2)) return `The day before · ${pretty}`;
+  return pretty;
+}
+
+const daysAgo = (iso: string) =>
+  Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000));
+
+// Same person whatever the spelling of spaces or capitals.
+const nameKey = (name?: string | null) =>
+  (name || "").trim().replace(/\s+/g, " ").toLowerCase();
+
+type Debtor = {
+  key: string;
+  name: string;
+  phone: string | null;
+  owed: number;
+  sales: UnpaidExtraSale[];
+  oldest: string;
+};
+
+function Stat({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: string;
+  tone?: "red" | "muted";
+}) {
+  return (
+    <div className="rounded-lg border bg-card p-3">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p
+        className={`text-lg font-bold tabular-nums ${
+          tone === "red" ? "text-red-600" : ""
+        }`}
+      >
+        {value}
+      </p>
+    </div>
+  );
+}
 
 export function ProductSales() {
   const [selectedDate, setSelectedDate] = useState(getLocalDateString());
-  const [loadedDate, setLoadedDate] = useState<string | null>(null);
-  const [sales, setSales] = useState<ReportExtraSale[]>([]);
-  const [unpaid, setUnpaid] = useState<UnpaidExtraSale[]>([]);
+  const [catalogReady, setCatalogReady] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  const [description, setDescription] = useState(PRODUCT_ITEM_NAMES[0] || "");
-  const [quantity, setQuantity] = useState("1");
-  const [amount, setAmount] = useState("");
-  const [payMode, setPayMode] = useState<PayMode>("cash");
-  const [splitCash, setSplitCash] = useState("");
-  const [splitMomo, setSplitMomo] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  // --- who is buying -----------------------------------------------------
-  // Every sale is either for a named client or a walk-in customer. Until
-  // scripts/add-extra-sale-client.sql has been run the columns don't exist,
-  // so sales are recorded without a client rather than failing.
-  const [buyer, setBuyer] = useState<Buyer>("walkin");
-  const [clientQuery, setClientQuery] = useState("");
+  // --- clients ----------------------------------------------------------
+  // Until scripts/add-extra-sale-client.sql has been run the client columns
+  // don't exist, so sales are recorded without a client rather than failing.
   const [clients, setClients] = useState<ClientOption[]>([]);
   const [clientFieldsReady, setClientFieldsReady] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      await loadItemCatalog();
+      if (!cancelled) setCatalogReady(true);
       const ready = await extraSaleClientFieldsReady();
       if (!cancelled) setClientFieldsReady(ready);
       const { data } = await supabase
@@ -151,55 +209,26 @@ export function ProductSales() {
     };
   }, []);
 
-  const buyerName = buyer === "client" ? clientQuery.trim() : "";
-  const chosenClient = buyerName
-    ? clients.find((c) => c.name.toLowerCase() === buyerName.toLowerCase())
-    : undefined;
-  // Suggestions stay hidden once the typed name is an exact match.
-  const clientMatches = buyerName && !chosenClient
-    ? clients
-        .filter(
-          (c) =>
-            c.name.toLowerCase().includes(buyerName.toLowerCase()) ||
-            (buyerName.length > 2 && c.phone.includes(buyerName))
-        )
-        .slice(0, 6)
-    : [];
+  // --- the last few days, grouped by day ---------------------------------
+  const [daysShown, setDaysShown] = useState(3);
+  const [recent, setRecent] = useState<SaleRowData[]>([]);
+  const [openDays, setOpenDays] = useState<Record<string, boolean>>({});
 
-  // --- past records ------------------------------------------------------
-  const [history, setHistory] = useState<ReportExtraSale[]>([]);
-  const [historyLimit, setHistoryLimit] = useState(50);
+  // --- everything still owed --------------------------------------------
+  const [unpaid, setUnpaid] = useState<UnpaidExtraSale[]>([]);
 
-  const loadHistory = useCallback(async () => {
-    try {
-      setHistory(await fetchExtraSaleHistory(historyLimit));
-    } catch {
-      setHistory([]);
-    }
-  }, [historyLimit]);
-
-  useEffect(() => {
-    loadHistory();
-  }, [loadHistory]);
-
-  const load = useCallback(async (ymd: string) => {
+  const load = useCallback(async (ymd: string, days: number) => {
     setLoading(true);
     try {
-      // Fresh item names before the dropdown is drawn.
-      await loadItemCatalog();
-      setDescription((previous) =>
-        PRODUCT_ITEM_NAMES.includes(previous)
-          ? previous
-          : PRODUCT_ITEM_NAMES[0] || ""
-      );
-      const salesForDay = await fetchExtraSalesForDay(ymd);
-      setSales(salesForDay);
-      setLoadedDate(ymd);
-      const { fromIso } = getDayRangeIso(ymd);
-      setUnpaid(await fetchUnpaidExtraSales(fromIso));
+      const { fromIso } = getDayRangeIso(addDaysYmd(ymd, -(days - 1)));
+      const { toIso } = getDayRangeIso(ymd);
+      const [rows, owed] = await Promise.all([
+        fetchExtraSaleHistory({ limit: 3000, fromIso, toIso }),
+        fetchUnpaidExtraSales(),
+      ]);
+      setRecent(rows);
+      setUnpaid(owed);
     } catch (error: any) {
-      setSales([]);
-      setLoadedDate(null);
       toast({
         title: "Could not load product sales",
         description: error?.message || "Please try again.",
@@ -211,41 +240,185 @@ export function ProductSales() {
   }, []);
 
   useEffect(() => {
-    load(selectedDate);
-  }, [load, selectedDate]);
+    load(selectedDate, daysShown);
+  }, [load, selectedDate, daysShown]);
 
-  // Save / delete / collect all refresh the day, what is still owed, and the
-  // past-records list together.
-  const refresh = useCallback(
-    async (ymd: string) => {
-      await load(ymd);
-      await loadHistory();
-    },
-    [load, loadHistory]
+  const dayGroups = useMemo(() => {
+    const byDay = new Map<string, SaleRowData[]>();
+    for (let i = 0; i < daysShown; i += 1) {
+      byDay.set(addDaysYmd(selectedDate, -i), []);
+    }
+    for (const sale of recent) {
+      byDay.get(ymdOf(sale.soldAt))?.push(sale);
+    }
+    return [...byDay.entries()].map(([ymd, sales]) => ({
+      ymd,
+      // Oldest first inside a day, like the till roll.
+      sales: [...sales].sort((a, b) => a.soldAt.localeCompare(b.soldAt)),
+    }));
+  }, [recent, selectedDate, daysShown]);
+
+  const daySales = dayGroups[0]?.sales || [];
+  const dayTotals = totalsOf(daySales);
+
+  const debtors = useMemo<Debtor[]>(() => {
+    const groups = new Map<string, Debtor>();
+    for (const sale of unpaid) {
+      const key = nameKey(sale.clientName) || "__walkin";
+      let group = groups.get(key);
+      if (!group) {
+        const client =
+          clients.find((c) => sale.clientId && c.id === sale.clientId) ||
+          clients.find((c) => nameKey(c.name) === key);
+        group = {
+          key,
+          name: sale.clientName?.trim() || "Walk-in (no name)",
+          phone: client?.phone || null,
+          owed: 0,
+          sales: [],
+          oldest: sale.soldAt,
+        };
+        groups.set(key, group);
+      }
+      group.owed += sale.balance;
+      group.sales.push(sale);
+      if (sale.soldAt < group.oldest) group.oldest = sale.soldAt;
+    }
+    // Named clients first, biggest debt first; walk-ins at the end.
+    return [...groups.values()].sort((a, b) =>
+      a.key === "__walkin" ? 1 : b.key === "__walkin" ? -1 : b.owed - a.owed
+    );
+  }, [unpaid, clients]);
+
+  const totalOwed = debtors.reduce((sum, d) => sum + d.owed, 0);
+  const [debtorQuery, setDebtorQuery] = useState("");
+  const [openDebtor, setOpenDebtor] = useState<string | null>(null);
+  const visibleDebtors = debtors.filter(
+    (d) =>
+      !debtorQuery.trim() ||
+      d.name.toLowerCase().includes(debtorQuery.trim().toLowerCase()) ||
+      (d.phone || "").includes(debtorQuery.trim())
   );
 
-  const totals = useMemo(
-    () =>
-      sales.reduce(
-        (sum, sale) => {
-          const balance = Math.max(
-            0,
-            sale.totalPrice - (sale.amountPaidCash + sale.amountPaidMomo)
-          );
-          return {
-            qty: sum.qty + sale.quantity,
-            total: sum.total + sale.totalPrice,
-            cash: sum.cash + sale.amountPaidCash,
-            momo: sum.momo + sale.amountPaidMomo,
-            balance: sum.balance + balance,
-          };
-        },
-        { qty: 0, total: 0, cash: 0, momo: 0, balance: 0 }
-      ),
-    [sales]
-  );
+  // --- search every past sale -------------------------------------------
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchFrom, setSearchFrom] = useState("");
+  const [searchTo, setSearchTo] = useState("");
+  const [searchLimit, setSearchLimit] = useState(100);
+  const [results, setResults] = useState<SaleRowData[]>([]);
+  const [searching, setSearching] = useState(false);
 
-  // What is being typed: payment mode decides the cash/MoMo split.
+  const runSearch = useCallback(async () => {
+    setSearching(true);
+    try {
+      setResults(
+        await fetchExtraSaleHistory({
+          limit: searchLimit,
+          query: searchQuery,
+          searchClients: clientFieldsReady,
+          fromIso: searchFrom ? getDayRangeIso(searchFrom).fromIso : undefined,
+          toIso: searchTo ? getDayRangeIso(searchTo).toIso : undefined,
+        })
+      );
+    } catch (error: any) {
+      toast({
+        title: "Search failed",
+        description: error?.message || "Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setSearching(false);
+    }
+  }, [searchQuery, searchFrom, searchTo, searchLimit, clientFieldsReady]);
+
+  // Results follow the typing, a moment after the last key.
+  useEffect(() => {
+    const timer = setTimeout(runSearch, 300);
+    return () => clearTimeout(timer);
+  }, [runSearch]);
+
+  const setRange = (from: string, to: string) => {
+    setSearchFrom(from);
+    setSearchTo(to);
+  };
+
+  const exportResults = async () => {
+    const XLSX = await import("xlsx");
+    const rows = results.map((sale) => ({
+      Date: new Date(sale.soldAt).toLocaleString(),
+      Product: sale.description,
+      Client: sale.clientName || "Walk-in",
+      Quantity: sale.quantity,
+      Amount: sale.totalPrice,
+      Cash: sale.amountPaidCash,
+      MoMo: sale.amountPaidMomo,
+      "Collected later": sale.collected || 0,
+      Owing: owingOf(sale),
+    }));
+    const sheet = XLSX.utils.json_to_sheet(rows);
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, "Product sales");
+    XLSX.writeFile(
+      book,
+      `product-sales-${searchFrom || "start"}-to-${searchTo || "now"}.xlsx`
+    );
+  };
+
+  // Save / delete / collect refresh the days, the debts and the search.
+  const refresh = useCallback(async () => {
+    await load(selectedDate, daysShown);
+    await runSearch();
+  }, [load, selectedDate, daysShown, runSearch]);
+
+  // --- the sale being typed ----------------------------------------------
+  const [product, setProduct] = useState("");
+  const [size, setSize] = useState<string | null>(null);
+  const [quantity, setQuantity] = useState("1");
+  const [amount, setAmount] = useState("");
+  // True while the amount comes from the size price, so quantity updates it.
+  const [autoAmount, setAutoAmount] = useState(false);
+  const [payMode, setPayMode] = useState<PayMode>("cash");
+  const [splitCash, setSplitCash] = useState("");
+  const [splitMomo, setSplitMomo] = useState("");
+  const [buyer, setBuyer] = useState<Buyer>("walkin");
+  const [clientQuery, setClientQuery] = useState("");
+  const [saving, setSaving] = useState(false);
+  const productInput = useRef<HTMLInputElement>(null);
+
+  const sizes = useMemo(
+    () => (product && catalogReady ? sizesFor(product) : []),
+    [product, catalogReady]
+  );
+  const sizePrice = sizes.find((s) => s.label === size)?.price ?? null;
+
+  const pickProduct = (name: string) => {
+    setProduct(name);
+    setSize(null);
+    if (autoAmount) {
+      setAmount("");
+      setAutoAmount(false);
+    }
+  };
+
+  const pickSize = (label: string | null) => {
+    setSize(label);
+    const price = sizes.find((s) => s.label === label)?.price ?? null;
+    if (price) {
+      setAmount(String(price * Math.max(1, Number(quantity) || 1)));
+      setAutoAmount(true);
+    } else if (autoAmount) {
+      setAmount("");
+      setAutoAmount(false);
+    }
+  };
+
+  const changeQuantity = (next: number) => {
+    const qty = Math.max(1, next || 1);
+    setQuantity(String(qty));
+    if (autoAmount && sizePrice) setAmount(String(sizePrice * qty));
+  };
+
+  const description = product ? (size ? `${product} (${size})` : product) : "";
   const amountValue = toNumber(amount);
   const draftCash =
     payMode === "cash" ? amountValue : payMode === "split" ? toNumber(splitCash) : 0;
@@ -253,9 +426,30 @@ export function ProductSales() {
     payMode === "momo" ? amountValue : payMode === "split" ? toNumber(splitMomo) : 0;
   const draftBalance = Math.max(0, amountValue - draftCash - draftMomo);
 
+  const buyerName = buyer === "client" ? clientQuery.trim() : "";
+  const chosenClient = buyerName
+    ? clients.find((c) => nameKey(c.name) === nameKey(buyerName))
+    : undefined;
+  const clientMatches =
+    buyerName && !chosenClient
+      ? clients
+          .filter(
+            (c) =>
+              c.name.toLowerCase().includes(buyerName.toLowerCase()) ||
+              (buyerName.length > 2 && c.phone.includes(buyerName))
+          )
+          .slice(0, 6)
+      : [];
+  const buyerDebt = buyerName
+    ? debtors.find((d) => d.key === nameKey(buyerName))
+    : undefined;
+
   const resetDraft = () => {
+    setProduct("");
+    setSize(null);
     setQuantity("1");
     setAmount("");
+    setAutoAmount(false);
     setPayMode("cash");
     setSplitCash("");
     setSplitMomo("");
@@ -263,14 +457,10 @@ export function ProductSales() {
     setClientQuery("");
   };
 
-  const changeQuantity = (delta: number) => {
-    const next = Math.max(1, (Number(quantity) || 1) + delta);
-    setQuantity(String(next));
-  };
-
   const submitSale = async () => {
-    if (!description.trim()) {
-      toast({ title: "Choose the product", variant: "destructive" });
+    if (!product) {
+      toast({ title: "Search and pick the product", variant: "destructive" });
+      productInput.current?.focus();
       return;
     }
     if (amountValue <= 0) {
@@ -280,6 +470,14 @@ export function ProductSales() {
     if (buyer === "client" && !buyerName) {
       toast({
         title: "Enter the client, or choose Walk-in customer",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (payMode === "credit" && buyer === "walkin" && clientFieldsReady) {
+      toast({
+        title: "Who owes this?",
+        description: "A sale on credit needs the client's name.",
         variant: "destructive",
       });
       return;
@@ -298,7 +496,7 @@ export function ProductSales() {
       await addExtraSale({
         soldAt: soldAtFor(selectedDate),
         category: categoryFor(description),
-        description: description.trim(),
+        description,
         quantity: Math.max(1, Math.round(Number(quantity) || 1)),
         totalPrice: amountValue,
         amountPaidCash: draftCash,
@@ -306,13 +504,14 @@ export function ProductSales() {
         ...(clientFieldsReady
           ? {
               clientId: chosenClient?.id ?? null,
-              clientName: buyerName || null,
+              clientName: chosenClient?.name ?? (buyerName || null),
             }
           : {}),
       });
-      resetDraft();
-      await refresh(selectedDate);
       toast({ title: `${description} recorded` });
+      resetDraft();
+      productInput.current?.focus();
+      await refresh();
     } catch (error: any) {
       toast({
         title: "Could not save the sale",
@@ -324,51 +523,24 @@ export function ProductSales() {
     }
   };
 
-  const removeSale = async (sale: { id: string }) => {
-    try {
-      await deleteExtraSale(sale.id);
-      await refresh(selectedDate);
-      toast({ title: "Sale deleted" });
-    } catch (error: any) {
-      toast({
-        title: "Could not delete the sale",
-        description: error?.message || "Please try again.",
-        variant: "destructive",
-      });
-    }
-  };
-
   // --- edit a recorded sale, right in its row -----------------------------
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName, setEditName] = useState("");
-  const [editQuantity, setEditQuantity] = useState("1");
-  const [editAmount, setEditAmount] = useState("");
-  const [editCash, setEditCash] = useState("");
-  const [editMomo, setEditMomo] = useState("");
-  const [editClient, setEditClient] = useState("");
+  const [editValues, setEditValues] = useState<EditValues>({
+    name: "",
+    client: "",
+    quantity: "1",
+    amount: "",
+    cash: "",
+    momo: "",
+  });
   const [savingEdit, setSavingEdit] = useState(false);
 
-  const startEdit = (sale: EditableSale) => {
-    setEditingId(sale.id);
-    setEditClient(sale.clientName || "");
-    setEditName(sale.description);
-    setEditQuantity(String(sale.quantity));
-    setEditAmount(String(Math.round(sale.totalPrice)));
-    setEditCash(
-      sale.amountPaidCash ? String(Math.round(sale.amountPaidCash)) : ""
-    );
-    setEditMomo(
-      sale.amountPaidMomo ? String(Math.round(sale.amountPaidMomo)) : ""
-    );
-  };
-
-  const cancelEdit = () => setEditingId(null);
-
-  const saveEdit = async (sale: { id: string }) => {
-    const newAmount = toNumber(editAmount);
-    const newCash = toNumber(editCash);
-    const newMomo = toNumber(editMomo);
-    if (!editName.trim()) {
+  const saveEdit = async (sale: SaleRowData) => {
+    const v = editValues;
+    const newAmount = toNumber(v.amount);
+    const newCash = toNumber(v.cash);
+    const newMomo = toNumber(v.momo);
+    if (!v.name.trim()) {
       toast({ title: "Choose the product", variant: "destructive" });
       return;
     }
@@ -384,31 +556,28 @@ export function ProductSales() {
       });
       return;
     }
-
     setSavingEdit(true);
     try {
-      const editBuyerName = editClient.trim();
-      const editClientMatch = editBuyerName
-        ? clients.find(
-            (c) => c.name.toLowerCase() === editBuyerName.toLowerCase()
-          )
+      const editBuyer = v.client.trim();
+      const match = editBuyer
+        ? clients.find((c) => nameKey(c.name) === nameKey(editBuyer))
         : undefined;
       await updateExtraSale(sale.id, {
-        description: editName.trim(),
-        category: categoryFor(editName),
-        quantity: Math.max(1, Math.round(Number(editQuantity) || 1)),
+        description: v.name.trim(),
+        category: categoryFor(v.name),
+        quantity: Math.max(1, Math.round(Number(v.quantity) || 1)),
         totalPrice: newAmount,
         amountPaidCash: newCash,
         amountPaidMomo: newMomo,
         ...(clientFieldsReady
           ? {
-              clientId: editClientMatch?.id ?? null,
-              clientName: editBuyerName || null,
+              clientId: match?.id ?? null,
+              clientName: match?.name ?? (editBuyer || null),
             }
           : {}),
       });
       setEditingId(null);
-      await refresh(selectedDate);
+      await refresh();
       toast({ title: "Sale updated" });
     } catch (error: any) {
       toast({
@@ -421,8 +590,56 @@ export function ProductSales() {
     }
   };
 
-  // --- the receipt for one sale -------------------------------------------
-  // Clicking any sale row shows it, and it can be downloaded as a PDF.
+  const editor: SaleEditor = {
+    editingId,
+    values: editValues,
+    set: (patch) => setEditValues((v) => ({ ...v, ...patch })),
+    start: (sale) => {
+      setEditingId(sale.id);
+      setEditValues({
+        name: sale.description,
+        client: sale.clientName || "",
+        quantity: String(sale.quantity),
+        amount: String(Math.round(sale.totalPrice)),
+        cash: sale.amountPaidCash ? String(Math.round(sale.amountPaidCash)) : "",
+        momo: sale.amountPaidMomo ? String(Math.round(sale.amountPaidMomo)) : "",
+      });
+    },
+    cancel: () => setEditingId(null),
+    save: saveEdit,
+    saving: savingEdit,
+  };
+
+  // Every product and product-with-size, for the edit row's suggestions.
+  const productOptions = useMemo(() => {
+    if (!catalogReady) return PRODUCT_ITEM_NAMES;
+    return PRODUCT_ITEM_NAMES.flatMap((name) => [
+      name,
+      ...sizesFor(name).map((s) => `${name} (${s.label})`),
+    ]);
+  }, [catalogReady]);
+
+  // --- delete, after a confirmation ----------------------------------------
+  const [pendingDelete, setPendingDelete] = useState<SaleRowData | null>(null);
+
+  const confirmDelete = async () => {
+    const sale = pendingDelete;
+    setPendingDelete(null);
+    if (!sale) return;
+    try {
+      await deleteExtraSale(sale.id);
+      await refresh();
+      toast({ title: "Sale deleted" });
+    } catch (error: any) {
+      toast({
+        title: "Could not delete the sale",
+        description: error?.message || "Please try again.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  // --- receipt -------------------------------------------------------------
   const [receiptSale, setReceiptSale] = useState<ProductSaleReceiptData | null>(
     null
   );
@@ -444,44 +661,63 @@ export function ProductSales() {
     }
   };
 
-  // --- collecting what is still owed on an earlier product sale -----------
-  const [collectSale, setCollectSale] = useState<UnpaidExtraSale | null>(null);
+  // --- collecting money still owed -----------------------------------------
+  // One sale, or all of a client's sales: the money pays the oldest first.
+  const [collectTarget, setCollectTarget] = useState<{
+    title: string;
+    sales: UnpaidExtraSale[];
+  } | null>(null);
   const [collectAmount, setCollectAmount] = useState("");
   const [collectMethod, setCollectMethod] = useState<"CASH" | "MOMO">("CASH");
   const [savingCollect, setSavingCollect] = useState(false);
+  const collectOwed =
+    collectTarget?.sales.reduce((sum, s) => sum + s.balance, 0) || 0;
 
-  const openCollect = (sale: UnpaidExtraSale) => {
-    setCollectSale(sale);
-    setCollectAmount(String(Math.round(sale.balance)));
+  const openCollect = (title: string, sales: UnpaidExtraSale[]) => {
+    const ordered = [...sales].sort((a, b) => a.soldAt.localeCompare(b.soldAt));
+    setCollectTarget({ title, sales: ordered });
+    setCollectAmount(
+      String(Math.round(ordered.reduce((sum, s) => sum + s.balance, 0)))
+    );
     setCollectMethod("CASH");
   };
 
+  const collectSale = (sale: SaleRowData) => {
+    const owed = unpaid.find((u) => u.id === sale.id);
+    if (owed) openCollect(`${owed.description} × ${owed.quantity}`, [owed]);
+  };
+
   const submitCollect = async () => {
-    if (!collectSale) return;
+    if (!collectTarget) return;
     const value = toNumber(collectAmount);
     if (value <= 0) {
       toast({ title: "Enter the amount received", variant: "destructive" });
       return;
     }
-    if (value > collectSale.balance + 0.5) {
+    if (value > collectOwed + 0.5) {
       toast({
-        title: "That is more than the balance",
-        description: `Only ${formatCurrency(collectSale.balance)} is still owed.`,
+        title: "That is more than they owe",
+        description: `Only ${formatCurrency(collectOwed)} is still owed.`,
         variant: "destructive",
       });
       return;
     }
-
     setSavingCollect(true);
     try {
-      await addExtraSalePayment({
-        extraSaleId: collectSale.id,
-        amount: value,
-        method: collectMethod,
-        paidAt: soldAtFor(selectedDate),
-      });
-      setCollectSale(null);
-      await refresh(selectedDate);
+      let left = value;
+      for (const sale of collectTarget.sales) {
+        if (left <= 0.5) break;
+        const pay = Math.min(left, sale.balance);
+        await addExtraSalePayment({
+          extraSaleId: sale.id,
+          amount: pay,
+          method: collectMethod,
+          paidAt: soldAtFor(selectedDate),
+        });
+        left -= pay;
+      }
+      setCollectTarget(null);
+      await refresh();
       toast({ title: `${formatCurrency(value)} collected` });
     } catch (error: any) {
       toast({
@@ -494,959 +730,642 @@ export function ProductSales() {
     }
   };
 
-  const cell = "border border-border px-2 py-1";
+  const today = getLocalDateString();
+  const isToday = selectedDate === today;
 
   return (
     <div className="min-h-screen bg-background">
+      <datalist id={PRODUCT_OPTIONS_ID}>
+        {productOptions.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+
+      {/* --- header --------------------------------------------------------- */}
       <div className="container mx-auto flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-xl font-bold">Products sold</h1>
+          <h1 className="text-xl font-bold">Sell products</h1>
           <p className="text-sm text-muted-foreground">
-            The shop&apos;s products, hangers and covers — cash, MoMo, or on
-            credit.
+            Detergents, hangers and covers — cash, MoMo, or on credit.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link href="/items">
             <Button variant="ghost" size="sm">
-              <Tag className="mr-2 h-4 w-4" /> Item list
+              <Tag className="mr-2 h-4 w-4" /> Item list &amp; sizes
             </Button>
           </Link>
+          <Button
+            variant={isToday ? "default" : "outline"}
+            size="sm"
+            onClick={() => setSelectedDate(today)}
+          >
+            Today
+          </Button>
           <Input
             type="date"
             value={selectedDate}
-            onChange={(event) => setSelectedDate(event.target.value)}
+            max={today}
+            onChange={(event) =>
+              event.target.value && setSelectedDate(event.target.value)
+            }
             className="w-40"
+            title="The day sales are recorded on"
           />
           <Button
             variant="outline"
-            onClick={() => load(selectedDate)}
+            size="icon"
+            onClick={refresh}
             disabled={loading}
-            className="flex items-center gap-2"
+            title="Refresh"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            {loading ? "Loading..." : "Refresh"}
           </Button>
         </div>
       </div>
 
       <div className="container mx-auto px-4 pb-10">
-        {/* --- new sale ------------------------------------------------- */}
-        <div className="mb-6 rounded-lg border p-4">
-          <p className="mb-3 text-base font-semibold">Sell a product</p>
+        {!isToday && (
+          <p className="mb-3 rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-800">
+            Recording sales on <strong>{dayLabel(selectedDate)}</strong>, not
+            today.
+          </p>
+        )}
 
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <div className="lg:col-span-2">
-              <Label htmlFor="product-name">Product</Label>
-              <select
-                id="product-name"
-                value={description}
-                onChange={(event) => setDescription(event.target.value)}
-                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-              >
-                {PRODUCT_ITEM_NAMES.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </div>
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
+          {/* --- sell --------------------------------------------------------- */}
+          <div className="h-fit rounded-lg border p-4 lg:sticky lg:top-4">
+            <p className="mb-3 text-base font-semibold">New sale</p>
 
-            <div>
-              <Label>Quantity</Label>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  onClick={() => changeQuantity(-1)}
-                  disabled={Number(quantity) <= 1}
-                  title="One less"
-                >
-                  <Minus className="h-4 w-4" />
-                </Button>
-                <Input
-                  value={quantity}
-                  inputMode="numeric"
-                  onChange={(event) =>
-                    setQuantity(event.target.value.replace(/[^0-9]/g, ""))
-                  }
-                  className="w-16 text-center"
+            <div className="space-y-4">
+              <div>
+                <Label htmlFor="product-search">Product</Label>
+                <ProductPicker
+                  value={product}
+                  onPick={pickProduct}
+                  inputRef={productInput}
                 />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  onClick={() => changeQuantity(1)}
-                  title="One more"
-                >
-                  <Plus className="h-4 w-4" />
-                </Button>
               </div>
-            </div>
 
-            <div>
-              <Label htmlFor="product-amount">Amount to pay</Label>
-              <CurrencyInput
-                id="product-amount"
-                value={amount}
-                onChange={setAmount}
-                placeholder="0"
+              {product && (
+                <div>
+                  <Label>Size</Label>
+                  <div className="flex flex-wrap gap-2">
+                    {sizes.map((s) => (
+                      <Button
+                        key={s.label}
+                        type="button"
+                        size="sm"
+                        variant={size === s.label ? "default" : "outline"}
+                        onClick={() => pickSize(s.label)}
+                        className="h-auto flex-col items-start px-3 py-1.5"
+                      >
+                        <span>{s.label}</span>
+                        <span className="text-xs opacity-70">
+                          {s.price ? formatCurrency(s.price) : "no price"}
+                        </span>
+                      </Button>
+                    ))}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={size === null ? "secondary" : "ghost"}
+                      onClick={() => pickSize(null)}
+                    >
+                      No size
+                    </Button>
+                  </div>
+                  {sizes.length === 0 && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      No sizes for {product} yet —{" "}
+                      <Link href="/items" className="text-primary underline">
+                        add them in the item list
+                      </Link>
+                      .
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label>Quantity</Label>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      onClick={() => changeQuantity(Number(quantity) - 1)}
+                      disabled={Number(quantity) <= 1}
+                      title="One less"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </Button>
+                    <Input
+                      value={quantity}
+                      inputMode="numeric"
+                      onChange={(event) => {
+                        const raw = event.target.value.replace(/[^0-9]/g, "");
+                        setQuantity(raw);
+                        if (raw && autoAmount && sizePrice) {
+                          setAmount(String(sizePrice * Number(raw)));
+                        }
+                      }}
+                      className="w-14 text-center"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      onClick={() => changeQuantity(Number(quantity) + 1)}
+                      title="One more"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+                <div>
+                  <Label htmlFor="product-amount">Amount to pay</Label>
+                  <CurrencyInput
+                    id="product-amount"
+                    value={amount}
+                    onChange={(value) => {
+                      setAmount(value);
+                      setAutoAmount(false);
+                    }}
+                    placeholder="0"
+                  />
+                  {autoAmount && sizePrice ? (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {quantity || 1} × {formatCurrency(sizePrice)}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+
+              <div>
+                <Label>How are they paying?</Label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(Object.keys(PAY_LABELS) as PayMode[]).map((mode) => (
+                    <Button
+                      key={mode}
+                      type="button"
+                      size="sm"
+                      variant={payMode === mode ? "default" : "outline"}
+                      onClick={() => {
+                        setPayMode(mode);
+                        if (mode === "credit" && buyer === "walkin") {
+                          setBuyer("client");
+                        }
+                      }}
+                    >
+                      {PAY_LABELS[mode]}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              {payMode === "split" && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label htmlFor="split-cash">Cash part</Label>
+                    <CurrencyInput
+                      id="split-cash"
+                      value={splitCash}
+                      onChange={setSplitCash}
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="split-momo">MoMo part</Label>
+                    <CurrencyInput
+                      id="split-momo"
+                      value={splitMomo}
+                      onChange={setSplitMomo}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <Label>Client</Label>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={buyer === "walkin" ? "default" : "outline"}
+                    onClick={() => {
+                      setBuyer("walkin");
+                      setClientQuery("");
+                    }}
+                  >
+                    Walk-in
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={buyer === "client" ? "default" : "outline"}
+                    onClick={() => setBuyer("client")}
+                    disabled={!clientFieldsReady}
+                  >
+                    Named client
+                  </Button>
+                </div>
+                {buyer === "client" && (
+                  <div className="relative mt-2">
+                    <Input
+                      value={clientQuery}
+                      onChange={(event) => setClientQuery(event.target.value)}
+                      placeholder="Client name or phone"
+                      autoFocus
+                    />
+                    {clientMatches.length > 0 && (
+                      <ul className="absolute z-20 mt-1 max-h-52 w-full overflow-auto rounded-md border bg-background shadow-md">
+                        {clientMatches.map((client) => (
+                          <li key={client.id}>
+                            <button
+                              type="button"
+                              onClick={() => setClientQuery(client.name)}
+                              className="w-full px-3 py-2 text-left text-sm hover:bg-muted"
+                            >
+                              {client.name}
+                              {client.phone ? (
+                                <span className="ml-2 text-xs text-muted-foreground">
+                                  {client.phone}
+                                </span>
+                              ) : null}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+                {buyer === "client" && chosenClient && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Linked to the existing client record.
+                  </p>
+                )}
+                {buyerDebt && (
+                  <p className="mt-1 rounded bg-red-50 px-2 py-1 text-xs text-red-700">
+                    {buyerDebt.name} already owes{" "}
+                    <strong>{formatCurrency(buyerDebt.owed)}</strong> on{" "}
+                    {buyerDebt.sales.length} sale(s).
+                  </p>
+                )}
+                {!clientFieldsReady && (
+                  <p className="mt-1 text-xs text-amber-700">
+                    Clients can&apos;t be saved yet — run
+                    scripts/add-extra-sale-client.sql in Supabase.
+                  </p>
+                )}
+              </div>
+
+              <div className="rounded-md bg-muted/50 p-3 text-sm">
+                <div className="flex justify-between">
+                  <span>{description || "No product picked"}</span>
+                  <span className="font-semibold tabular-nums">
+                    {formatCurrency(amountValue)}
+                  </span>
+                </div>
+                {payMode === "credit" ? (
+                  <p className="mt-1 text-red-600">
+                    All {formatCurrency(amountValue)} goes on credit.
+                  </p>
+                ) : (
+                  <p className="mt-1 text-muted-foreground">
+                    Paying now {formatCurrency(draftCash + draftMomo)}
+                    {draftBalance > 0 && (
+                      <span className="font-semibold text-red-600">
+                        {" "}
+                        · owing {formatCurrency(draftBalance)}
+                      </span>
+                    )}
+                  </p>
+                )}
+              </div>
+
+              <Button
+                onClick={submitSale}
+                disabled={saving}
+                className="h-11 w-full text-base"
+              >
+                <Plus className="mr-2 h-4 w-4" />
+                {saving ? "Saving..." : "Save sale"}
+              </Button>
+            </div>
+          </div>
+
+          {/* --- records ------------------------------------------------------ */}
+          <div className="min-w-0">
+            <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+              <Stat
+                label={isToday ? "Sold today" : "Sold that day"}
+                value={formatCurrency(dayTotals.total)}
+              />
+              <Stat label="Cash" value={formatCurrency(dayTotals.cash)} />
+              <Stat label="MoMo" value={formatCurrency(dayTotals.momo)} />
+              <Stat
+                label="Owed by everyone"
+                value={formatCurrency(totalOwed)}
+                tone="red"
               />
             </div>
 
-            <div className="sm:col-span-2">
-              <Label>How are they paying?</Label>
-              <div className="flex flex-wrap gap-2">
-                {(Object.keys(PAY_LABELS) as PayMode[]).map((mode) => (
+            <Tabs defaultValue="days">
+              <TabsList className="mb-3">
+                <TabsTrigger value="days">By day</TabsTrigger>
+                <TabsTrigger value="owing">
+                  Who owes us
+                  {debtors.length > 0 && (
+                    <span className="ml-2 rounded-full bg-red-600 px-1.5 text-xs text-white">
+                      {debtors.length}
+                    </span>
+                  )}
+                </TabsTrigger>
+                <TabsTrigger value="search">Search</TabsTrigger>
+              </TabsList>
+
+              {/* by day */}
+              <TabsContent value="days" className="space-y-3">
+                {dayGroups.map(({ ymd, sales }, index) => {
+                  const open = openDays[ymd] ?? index < 2;
+                  const t = totalsOf(sales);
+                  return (
+                    <div key={ymd} className="rounded-lg border">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenDays((d) => ({ ...d, [ymd]: !open }))
+                        }
+                        className="flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left hover:bg-muted/40"
+                      >
+                        <span className="flex items-center gap-2 font-semibold">
+                          {open ? (
+                            <ChevronDown className="h-4 w-4" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4" />
+                          )}
+                          {dayLabel(ymd)}
+                        </span>
+                        <span className="text-sm text-muted-foreground">
+                          {sales.length} sale(s) ·{" "}
+                          <span className="font-semibold text-foreground">
+                            {formatCurrency(t.total)}
+                          </span>
+                          {t.owing > 0 && (
+                            <span className="text-red-600">
+                              {" "}
+                              · owing {formatCurrency(t.owing)}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                      {open && (
+                        <div className="border-t p-2">
+                          <SaleTable
+                            sales={sales}
+                            editor={editor}
+                            emptyText="Nothing sold on this day."
+                            showTime
+                            showCollected={sales.some((s) => s.collected)}
+                            onOpen={setReceiptSale}
+                            onDelete={setPendingDelete}
+                            onCollect={collectSale}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                <div className="text-center">
                   <Button
-                    key={mode}
-                    type="button"
+                    variant="outline"
                     size="sm"
-                    variant={payMode === mode ? "default" : "outline"}
-                    onClick={() => setPayMode(mode)}
+                    onClick={() => setDaysShown((n) => n + 3)}
+                    disabled={loading}
                   >
-                    {PAY_LABELS[mode]}
+                    Show 3 earlier days
                   </Button>
-                ))}
-              </div>
-            </div>
-
-            {payMode === "split" && (
-              <>
-                <div>
-                  <Label htmlFor="split-cash">Cash part</Label>
-                  <CurrencyInput
-                    id="split-cash"
-                    value={splitCash}
-                    onChange={setSplitCash}
-                  />
                 </div>
-                <div>
-                  <Label htmlFor="split-momo">MoMo part</Label>
-                  <CurrencyInput
-                    id="split-momo"
-                    value={splitMomo}
-                    onChange={setSplitMomo}
-                  />
+              </TabsContent>
+
+              {/* who owes us */}
+              <TabsContent value="owing">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm text-muted-foreground">
+                    {debtors.length} client(s) owe{" "}
+                    <span className="font-semibold text-red-600">
+                      {formatCurrency(totalOwed)}
+                    </span>
+                    . Sales under the same name are added together.
+                  </p>
+                  <div className="relative w-full sm:w-60">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={debtorQuery}
+                      onChange={(event) => setDebtorQuery(event.target.value)}
+                      placeholder="Find a client"
+                      className="pl-8"
+                    />
+                  </div>
                 </div>
-              </>
-            )}
-          </div>
-
-          <div className="mt-4">
-            <Label>Client</Label>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant={buyer === "walkin" ? "default" : "outline"}
-                onClick={() => {
-                  setBuyer("walkin");
-                  setClientQuery("");
-                }}
-              >
-                Walk-in customer
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={buyer === "client" ? "default" : "outline"}
-                onClick={() => setBuyer("client")}
-                disabled={!clientFieldsReady}
-              >
-                Named client
-              </Button>
-              {buyer === "client" && (
-                <div className="relative min-w-[14rem] flex-1">
-                  <Input
-                    value={clientQuery}
-                    onChange={(event) => setClientQuery(event.target.value)}
-                    placeholder="Client name or phone"
-                    autoFocus
-                  />
-                  {clientMatches.length > 0 && (
-                    <ul className="absolute z-20 mt-1 max-h-52 w-full overflow-auto rounded-md border bg-background shadow-md">
-                      {clientMatches.map((client) => (
-                        <li key={client.id}>
-                          <button
-                            type="button"
-                            onClick={() => setClientQuery(client.name)}
-                            className="w-full px-3 py-2 text-left text-sm hover:bg-muted"
-                          >
-                            {client.name}
-                            {client.phone ? (
-                              <span className="ml-2 text-xs text-muted-foreground">
-                                {client.phone}
-                              </span>
-                            ) : null}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-            </div>
-            {buyer === "client" && chosenClient && (
-              <p className="mt-1 text-xs text-muted-foreground">
-                Linked to the existing client record.
-              </p>
-            )}
-            {!clientFieldsReady && (
-              <p className="mt-1 text-xs text-amber-700">
-                Clients can&apos;t be saved yet — run
-                scripts/add-extra-sale-client.sql in Supabase. Sales are
-                recorded as walk-in until then.
-              </p>
-            )}
-          </div>
-
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm">
-              {payMode === "credit" ? (
-                <span>
-                  They will owe{" "}
-                  <span className="font-semibold text-red-600">
-                    {formatCurrency(amountValue)}
-                  </span>{" "}
-                  — collect it later from the list below.
-                </span>
-              ) : (
-                <span>
-                  Paying now: {formatCurrency(draftCash + draftMomo)}
-                  {draftBalance > 0 && (
-                    <>
-                      {" "}
-                      · owing{" "}
-                      <span className="font-semibold text-red-600">
-                        {formatCurrency(draftBalance)}
-                      </span>
-                    </>
-                  )}
-                </span>
-              )}
-            </p>
-            <Button onClick={submitSale} disabled={saving}>
-              <Plus className="mr-2 h-4 w-4" />
-              {saving ? "Saving..." : "Save sale"}
-            </Button>
-          </div>
-        </div>
-
-        {/* --- the day's sales ------------------------------------------ */}
-        <div className="mb-6">
-          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="font-bold">
-              Sold on {loadedDate ? loadedDate : selectedDate}
-            </h2>
-            <p className="text-xs text-muted-foreground">
-              Pencil changes the row right here · Enter saves · Esc cancels ·
-              trash deletes · click a row for its receipt.
-            </p>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="bg-muted">
-                                      <th className={`${cell} text-left`}>Product</th>
-                    <th className={`${cell} text-left`}>Client</th>
-                    <th className={`${cell} text-right`}>Quantity</th>
-                    <th className={`${cell} text-right`}>Amount</th>
-                    <th className={`${cell} text-right`}>Cash</th>
-                    <th className={`${cell} text-right`}>MoMo</th>
-                    <th className={`${cell} text-right`}>Owing</th>
-                    <th className={cell} />
-                </tr>
-              </thead>
-              <tbody>
-                {sales.length === 0 && (
-                  <tr>
-                    <td className={`${cell} text-muted-foreground`} colSpan={8}>
-                      Nothing sold on this day.
-                    </td>
-                  </tr>
-                )}
-                {sales.map((sale) => {
-                  if (editingId === sale.id) {
-                    const rowBalance = Math.max(
-                      0,
-                      toNumber(editAmount) -
-                        toNumber(editCash) -
-                        toNumber(editMomo)
-                    );
-                    return (
-                      <tr
-                        key={sale.id}
-                        className="bg-muted/40"
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") {
-                            event.preventDefault();
-                            saveEdit(sale);
-                          }
-                          if (event.key === "Escape") cancelEdit();
-                        }}
-                      >
-                        <td className={cell}>
-                          <select
-                            value={editName}
-                            autoFocus
-                            onChange={(event) => setEditName(event.target.value)}
-                            className="h-8 w-full min-w-[10rem] rounded border border-input bg-background px-1 text-sm"
-                          >
-                            {/* A sale may carry a name that is no longer in the list. */}
-                            {!PRODUCT_ITEM_NAMES.includes(editName) && editName && (
-                              <option value={editName}>{editName}</option>
-                            )}
-                            {PRODUCT_ITEM_NAMES.map((name) => (
-                              <option key={name} value={name}>
-                                {name}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className={cell}>
-                          <input
-                            value={editClient}
-                            placeholder="Walk-in"
-                            onChange={(event) =>
-                              setEditClient(event.target.value)
-                            }
-                            className="h-8 w-32 rounded border border-input bg-background px-1 text-sm"
-                          />
-                        </td>
-                        <td className={`${cell} text-right`}>
-                          <input
-                            value={editQuantity}
-                            inputMode="numeric"
-                            onChange={(event) =>
-                              setEditQuantity(
-                                event.target.value.replace(/[^0-9]/g, "")
-                              )
-                            }
-                            className="h-8 w-12 rounded border border-input bg-background px-1 text-right text-sm"
-                          />
-                        </td>
-                        <td className={`${cell} text-right`}>
-                          <CurrencyInput
-                            value={editAmount}
-                            onChange={setEditAmount}
-                            className="h-8 w-20 text-right"
-                          />
-                        </td>
-                        <td className={`${cell} text-right`}>
-                          <CurrencyInput
-                            value={editCash}
-                            onChange={setEditCash}
-                            className="h-8 w-20 text-right"
-                          />
-                        </td>
-                        <td className={`${cell} text-right`}>
-                          <CurrencyInput
-                            value={editMomo}
-                            onChange={setEditMomo}
-                            className="h-8 w-20 text-right"
-                          />
-                        </td>
-                        <td
-                          className={`${cell} text-right ${
-                            rowBalance > 0 ? "font-bold text-red-600" : ""
-                          }`}
-                        >
-                          {money(rowBalance)}
-                        </td>
-                        <td className={`${cell} whitespace-nowrap text-center`}>
-                          <button
-                            type="button"
-                            title="Save (Enter)"
-                            onClick={() => saveEdit(sale)}
-                            disabled={savingEdit}
-                            className="mr-2 text-green-700 hover:text-green-900"
-                          >
-                            <Check className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            title="Cancel (Esc)"
-                            onClick={cancelEdit}
-                            className="text-muted-foreground hover:text-foreground"
-                          >
-                            <X className="h-4 w-4" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  }
-
-                  const balance = Math.max(
-                    0,
-                    sale.totalPrice - (sale.amountPaidCash + sale.amountPaidMomo)
-                  );
-                  return (
-                    <tr
-                      key={sale.id}
-                      className="cursor-pointer hover:bg-muted/40"
-                      onClick={() => setReceiptSale(sale)}
-                      title="Open the receipt"
-                    >
-                      <td className={cell}>{sale.description}</td>
-                      <td className={cell}>{sale.clientName || "Walk-in"}</td>
-                      <td className={`${cell} text-right`}>{sale.quantity}</td>
-                      <td className={`${cell} text-right`}>
-                        {money(sale.totalPrice)}
-                      </td>
-                      <td className={`${cell} text-right`}>
-                        {money(sale.amountPaidCash)}
-                      </td>
-                      <td className={`${cell} text-right`}>
-                        {money(sale.amountPaidMomo)}
-                      </td>
-                      <td
-                        className={`${cell} text-right ${
-                          balance > 0 ? "font-bold text-red-600" : ""
-                        }`}
-                      >
-                        {money(balance)}
-                      </td>
-                      <td className={`${cell} whitespace-nowrap text-center`}>
-                        <button
-                          type="button"
-                          title="Edit this sale"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            startEdit(sale);
-                          }}
-                          className="mr-2 rounded p-1 text-primary hover:bg-accent"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          title="Delete this sale"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            removeSale(sale);
-                          }}
-                          className="text-red-600 hover:text-red-800"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-              <tfoot>
-                <tr className="font-bold">
-                  <td className={cell}>TOTAL</td>
-                  <td className={cell} />
-                  <td className={`${cell} text-right`}>{totals.qty}</td>
-                  <td className={`${cell} text-right`}>
-                    {formatCurrency(totals.total)}
-                  </td>
-                  <td className={`${cell} text-right`}>
-                    {formatCurrency(totals.cash)}
-                  </td>
-                  <td className={`${cell} text-right`}>
-                    {formatCurrency(totals.momo)}
-                  </td>
-                  <td className={`${cell} text-right text-red-600`}>
-                    {formatCurrency(totals.balance)}
-                  </td>
-                  <td className={cell} />
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        </div>
-
-        {/* --- older sales still owed ----------------------------------- */}
-        {unpaid.length > 0 && (
-          <div className="mb-10 rounded-lg border p-3">
-            <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-              <p className="text-sm font-semibold">
-                Still owing — from earlier days
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Editable like today&apos;s rows · Collect records money handed
-                over now.
-              </p>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="bg-muted">
-                    <th className={`${cell} text-left`}>Product</th>
-                    <th className={`${cell} text-left`}>Client</th>
-                    <th className={`${cell} text-right`}>Quantity</th>
-                    <th className={`${cell} text-right`}>Amount</th>
-                    <th className={`${cell} text-right`}>Cash</th>
-                    <th className={`${cell} text-right`}>MoMo</th>
-                    <th className={`${cell} text-right`}>Collected</th>
-                    <th className={`${cell} text-right`}>Owing</th>
-                    <th className={`${cell} text-left`}>Sold</th>
-                    <th className={cell} />
-                  </tr>
-                </thead>
-                <tbody>
-                  {unpaid.map((sale) => {
-                    const soldOn = new Date(sale.soldAt).toLocaleDateString();
-
-                    if (editingId === sale.id) {
-                      const rowOwing = Math.max(
-                        0,
-                        toNumber(editAmount) -
-                          toNumber(editCash) -
-                          toNumber(editMomo) -
-                          sale.collected
-                      );
+                {visibleDebtors.length === 0 ? (
+                  <p className="rounded-lg border p-4 text-sm text-muted-foreground">
+                    {debtors.length === 0
+                      ? "Nobody owes the shop for products. 🎉"
+                      : "No client matches this search."}
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {visibleDebtors.map((debtor) => {
+                      const open = openDebtor === debtor.key;
+                      const age = daysAgo(debtor.oldest);
                       return (
-                        <tr
-                          key={sale.id}
-                          className="bg-muted/40"
-                          onKeyDown={(event) => {
-                            if (event.key === "Enter") {
-                              event.preventDefault();
-                              saveEdit(sale);
-                            }
-                            if (event.key === "Escape") cancelEdit();
-                          }}
-                        >
-                          <td className={cell}>
-                            <select
-                              value={editName}
-                              autoFocus
-                              onChange={(event) =>
-                                setEditName(event.target.value)
-                              }
-                              className="h-8 w-full min-w-[10rem] rounded border border-input bg-background px-1 text-sm"
-                            >
-                              {!PRODUCT_ITEM_NAMES.includes(editName) &&
-                                editName && (
-                                  <option value={editName}>{editName}</option>
-                                )}
-                              {PRODUCT_ITEM_NAMES.map((name) => (
-                                <option key={name} value={name}>
-                                  {name}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td className={cell}>
-                            <input
-                              value={editClient}
-                              placeholder="Walk-in"
-                              onChange={(event) =>
-                                setEditClient(event.target.value)
-                              }
-                              className="h-8 w-32 rounded border border-input bg-background px-1 text-sm"
-                            />
-                          </td>
-                          <td className={`${cell} text-right`}>
-                            <input
-                              value={editQuantity}
-                              inputMode="numeric"
-                              onChange={(event) =>
-                                setEditQuantity(
-                                  event.target.value.replace(/[^0-9]/g, "")
-                                )
-                              }
-                              className="h-8 w-12 rounded border border-input bg-background px-1 text-right text-sm"
-                            />
-                          </td>
-                          <td className={`${cell} text-right`}>
-                            <CurrencyInput
-                              value={editAmount}
-                              onChange={setEditAmount}
-                              className="h-8 w-20 text-right"
-                            />
-                          </td>
-                          <td className={`${cell} text-right`}>
-                            <CurrencyInput
-                              value={editCash}
-                              onChange={setEditCash}
-                              className="h-8 w-20 text-right"
-                            />
-                          </td>
-                          <td className={`${cell} text-right`}>
-                            <CurrencyInput
-                              value={editMomo}
-                              onChange={setEditMomo}
-                              className="h-8 w-20 text-right"
-                            />
-                          </td>
-                          <td className={`${cell} text-right`}>
-                            {money(sale.collected)}
-                          </td>
-                          <td
-                            className={`${cell} text-right ${
-                              rowOwing > 0 ? "font-bold text-red-600" : ""
-                            }`}
-                          >
-                            {money(rowOwing)}
-                          </td>
-                          <td
-                            className={`${cell} whitespace-nowrap text-muted-foreground`}
-                          >
-                            {soldOn}
-                          </td>
-                          <td
-                            className={`${cell} whitespace-nowrap text-center`}
-                          >
+                        <div key={debtor.key} className="rounded-lg border">
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                             <button
                               type="button"
-                              title="Save (Enter)"
-                              onClick={() => saveEdit(sale)}
-                              disabled={savingEdit}
-                              className="mr-2 text-green-700 hover:text-green-900"
+                              onClick={() =>
+                                setOpenDebtor(open ? null : debtor.key)
+                              }
+                              className="flex min-w-0 flex-1 items-center gap-2 text-left"
                             >
-                              <Check className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              title="Cancel (Esc)"
-                              onClick={cancelEdit}
-                              className="text-muted-foreground hover:text-foreground"
-                            >
-                              <X className="h-4 w-4" />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    }
-
-                    return (
-                      <tr
-                        key={sale.id}
-                        className="cursor-pointer hover:bg-muted/40"
-                        onClick={() => setReceiptSale(sale)}
-                        title="Open the receipt"
-                      >
-                        <td className={cell}>{sale.description}</td>
-                        <td className={cell}>{sale.clientName || "Walk-in"}</td>
-                        <td className={`${cell} text-right`}>
-                          {sale.quantity}
-                        </td>
-                        <td className={`${cell} text-right`}>
-                          {money(sale.totalPrice)}
-                        </td>
-                        <td className={`${cell} text-right`}>
-                          {money(sale.amountPaidCash)}
-                        </td>
-                        <td className={`${cell} text-right`}>
-                          {money(sale.amountPaidMomo)}
-                        </td>
-                        <td className={`${cell} text-right`}>
-                          {money(sale.collected)}
-                        </td>
-                        <td
-                          className={`${cell} text-right font-bold text-red-600`}
-                        >
-                          {formatCurrency(sale.balance)}
-                        </td>
-                        <td
-                          className={`${cell} whitespace-nowrap text-muted-foreground`}
-                        >
-                          {soldOn}
-                        </td>
-                        <td
-                          className={`${cell} whitespace-nowrap text-center`}
-                        >
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="mr-2 h-7 px-2"
-                                                              onClick={(event) => {
-                                    event.stopPropagation();
-                                    openCollect(sale);
-                                  }}
-                          >
-                            Collect
-                          </Button>
-                          <button
-                            type="button"
-                            title="Edit this sale"
-                            onClick={(event) => {
-                            event.stopPropagation();
-                            startEdit(sale);
-                          }}
-                            className="mr-2 rounded p-1 text-primary hover:bg-accent"
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            title="Delete this sale"
-                            onClick={(event) => {
-                            event.stopPropagation();
-                            removeSale(sale);
-                          }}
-                            className="text-red-600 hover:text-red-800"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {/* --- past records ---------------------------------------------- */}
-        <div className="mb-10">
-          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="font-bold">Past records</h2>
-            <p className="text-xs text-muted-foreground">
-              Every product sale, newest first · pencil edits in place · trash
-              deletes · click a row for its receipt.
-            </p>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="bg-muted">
-                  <th className={`${cell} text-left`}>Product</th>
-                  <th className={`${cell} text-left`}>Client</th>
-                  <th className={`${cell} text-right`}>Quantity</th>
-                  <th className={`${cell} text-right`}>Amount</th>
-                  <th className={`${cell} text-right`}>Cash</th>
-                  <th className={`${cell} text-right`}>MoMo</th>
-                  <th className={`${cell} text-right`}>Owing</th>
-                  <th className={`${cell} text-left`}>Sold</th>
-                  <th className={cell} />
-                </tr>
-              </thead>
-              <tbody>
-                {history.length === 0 && (
-                  <tr>
-                    <td className={`${cell} text-muted-foreground`} colSpan={9}>
-                      No product sales recorded yet.
-                    </td>
-                  </tr>
-                )}
-                {history.map((sale) => {
-                  const soldOn = new Date(sale.soldAt).toLocaleDateString();
-                  const collected = sale.collected || 0;
-
-                  if (editingId === sale.id) {
-                    const rowOwing = Math.max(
-                      0,
-                      toNumber(editAmount) -
-                        toNumber(editCash) -
-                        toNumber(editMomo) -
-                        collected
-                    );
-                    return (
-                      <tr
-                        key={sale.id}
-                        className="bg-muted/40"
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") {
-                            event.preventDefault();
-                            saveEdit(sale);
-                          }
-                          if (event.key === "Escape") cancelEdit();
-                        }}
-                      >
-                        <td className={cell}>
-                          <select
-                            value={editName}
-                            autoFocus
-                            onChange={(event) =>
-                              setEditName(event.target.value)
-                            }
-                            className="h-8 w-full min-w-[10rem] rounded border border-input bg-background px-1 text-sm"
-                          >
-                            {!PRODUCT_ITEM_NAMES.includes(editName) &&
-                              editName && (
-                                <option value={editName}>{editName}</option>
+                              {open ? (
+                                <ChevronDown className="h-4 w-4 shrink-0" />
+                              ) : (
+                                <ChevronRight className="h-4 w-4 shrink-0" />
                               )}
-                            {PRODUCT_ITEM_NAMES.map((name) => (
-                              <option key={name} value={name}>
-                                {name}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className={cell}>
-                          <input
-                            value={editClient}
-                            placeholder="Walk-in"
-                            onChange={(event) =>
-                              setEditClient(event.target.value)
-                            }
-                            className="h-8 w-32 rounded border border-input bg-background px-1 text-sm"
-                          />
-                        </td>
-                        <td className={`${cell} text-right`}>
-                          <input
-                            value={editQuantity}
-                            inputMode="numeric"
-                            onChange={(event) =>
-                              setEditQuantity(
-                                event.target.value.replace(/[^0-9]/g, "")
-                              )
-                            }
-                            className="h-8 w-12 rounded border border-input bg-background px-1 text-right text-sm"
-                          />
-                        </td>
-                        <td className={`${cell} text-right`}>
-                          <CurrencyInput
-                            value={editAmount}
-                            onChange={setEditAmount}
-                            className="h-8 w-20 text-right"
-                          />
-                        </td>
-                        <td className={`${cell} text-right`}>
-                          <CurrencyInput
-                            value={editCash}
-                            onChange={setEditCash}
-                            className="h-8 w-20 text-right"
-                          />
-                        </td>
-                        <td className={`${cell} text-right`}>
-                          <CurrencyInput
-                            value={editMomo}
-                            onChange={setEditMomo}
-                            className="h-8 w-20 text-right"
-                          />
-                        </td>
-                        <td
-                          className={`${cell} text-right ${
-                            rowOwing > 0 ? "font-bold text-red-600" : ""
-                          }`}
-                        >
-                          {money(rowOwing)}
-                        </td>
-                        <td
-                          className={`${cell} whitespace-nowrap text-muted-foreground`}
-                        >
-                          {soldOn}
-                        </td>
-                        <td
-                          className={`${cell} whitespace-nowrap text-center`}
-                        >
-                          <button
-                            type="button"
-                            title="Save (Enter)"
-                            onClick={() => saveEdit(sale)}
-                            disabled={savingEdit}
-                            className="mr-2 text-green-700 hover:text-green-900"
-                          >
-                            <Check className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            title="Cancel (Esc)"
-                            onClick={cancelEdit}
-                            className="text-muted-foreground hover:text-foreground"
-                          >
-                            <X className="h-4 w-4" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  }
+                              <span className="min-w-0">
+                                <span className="block truncate font-semibold">
+                                  {debtor.name}
+                                </span>
+                                <span className="block text-xs text-muted-foreground">
+                                  {debtor.phone ? `${debtor.phone} · ` : ""}
+                                  {debtor.sales.length} sale(s) · oldest{" "}
+                                  <span
+                                    className={
+                                      age > 30
+                                        ? "font-semibold text-red-600"
+                                        : age > 7
+                                          ? "font-semibold text-amber-700"
+                                          : ""
+                                    }
+                                  >
+                                    {age === 0 ? "today" : `${age} day(s) ago`}
+                                  </span>
+                                </span>
+                              </span>
+                            </button>
+                            <span className="text-lg font-bold tabular-nums text-red-600">
+                              {formatCurrency(debtor.owed)}
+                            </span>
+                            <Button
+                              size="sm"
+                              onClick={() => openCollect(debtor.name, debtor.sales)}
+                            >
+                              Collect
+                            </Button>
+                          </div>
+                          {open && (
+                            <div className="border-t p-2">
+                              <SaleTable
+                                sales={debtor.sales}
+                                editor={editor}
+                                emptyText=""
+                                showDate
+                                showCollected
+                                onOpen={setReceiptSale}
+                                onDelete={setPendingDelete}
+                                onCollect={collectSale}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </TabsContent>
 
-                  const balance = Math.max(
-                    0,
-                    sale.totalPrice -
-                      (sale.amountPaidCash +
-                        sale.amountPaidMomo +
-                        collected)
-                  );
-                  return (
-                    <tr
-                      key={sale.id}
-                      className="cursor-pointer hover:bg-muted/40"
-                      onClick={() => setReceiptSale(sale)}
-                      title="Open the receipt"
+              {/* search */}
+              <TabsContent value="search">
+                <div className="mb-3 grid gap-2 sm:grid-cols-[1fr_auto_auto]">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={searchQuery}
+                      onChange={(event) => setSearchQuery(event.target.value)}
+                      placeholder={
+                        clientFieldsReady
+                          ? "Product or client name"
+                          : "Product name"
+                      }
+                      className="pl-8"
+                    />
+                  </div>
+                  <Input
+                    type="date"
+                    value={searchFrom}
+                    onChange={(event) => setSearchFrom(event.target.value)}
+                    title="From"
+                    className="sm:w-40"
+                  />
+                  <Input
+                    type="date"
+                    value={searchTo}
+                    onChange={(event) => setSearchTo(event.target.value)}
+                    title="To"
+                    className="sm:w-40"
+                  />
+                </div>
+                <div className="mb-3 flex flex-wrap items-center gap-2">
+                  <Button size="sm" variant="outline" onClick={() => setRange(today, today)}>
+                    Today
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setRange(addDaysYmd(today, -1), addDaysYmd(today, -1))
+                    }
+                  >
+                    Yesterday
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setRange(addDaysYmd(today, -6), today)}
+                  >
+                    Last 7 days
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setRange(`${today.slice(0, 8)}01`, today)}
+                  >
+                    This month
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setRange("", "")}>
+                    Any date
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="ml-auto"
+                    onClick={exportResults}
+                    disabled={results.length === 0}
+                  >
+                    <FileSpreadsheet className="mr-2 h-4 w-4" /> Excel
+                  </Button>
+                </div>
+                <p className="mb-2 text-xs text-muted-foreground">
+                  {searching
+                    ? "Searching..."
+                    : `${results.length} sale(s)${
+                        results.length >= searchLimit ? " (newest shown)" : ""
+                      }`}
+                </p>
+                <SaleTable
+                  sales={results}
+                  editor={editor}
+                  emptyText="No sales match."
+                  showDate
+                  showCollected
+                  onOpen={setReceiptSale}
+                  onDelete={setPendingDelete}
+                  onCollect={collectSale}
+                />
+                {results.length >= searchLimit && (
+                  <div className="mt-2 text-center">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setSearchLimit((n) => n + 100)}
+                      disabled={searching}
                     >
-                      <td className={cell}>{sale.description}</td>
-                      <td className={cell}>{sale.clientName || "Walk-in"}</td>
-                      <td className={`${cell} text-right`}>
-                        {sale.quantity}
-                      </td>
-                      <td className={`${cell} text-right`}>
-                        {money(sale.totalPrice)}
-                      </td>
-                      <td className={`${cell} text-right`}>
-                        {money(sale.amountPaidCash)}
-                      </td>
-                      <td className={`${cell} text-right`}>
-                        {money(sale.amountPaidMomo)}
-                      </td>
-                      <td
-                        className={`${cell} text-right ${
-                          balance > 0 ? "font-bold text-red-600" : ""
-                        }`}
-                      >
-                        {money(balance)}
-                      </td>
-                      <td
-                        className={`${cell} whitespace-nowrap text-muted-foreground`}
-                      >
-                        {soldOn}
-                      </td>
-                      <td className={`${cell} whitespace-nowrap text-center`}>
-                        <button
-                          type="button"
-                          title="Edit this sale"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            startEdit(sale);
-                          }}
-                          className="mr-2 rounded p-1 text-primary hover:bg-accent"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          title="Delete this sale"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            removeSale(sale);
-                          }}
-                          className="text-red-600 hover:text-red-800"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      Show older sales
+                    </Button>
+                  </div>
+                )}
+              </TabsContent>
+            </Tabs>
           </div>
-          {history.length >= historyLimit && (
-            <div className="mt-2 text-center">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setHistoryLimit((n) => n + 50)}
-                disabled={loading}
-              >
-                Show older sales
-              </Button>
-            </div>
-          )}
         </div>
       </div>
 
-      {/* --- collect dialog --------------------------------------------- */}
+      {/* --- collect dialog -------------------------------------------------- */}
       <Dialog
-        open={Boolean(collectSale)}
-        onOpenChange={(open) => !open && setCollectSale(null)}
+        open={Boolean(collectTarget)}
+        onOpenChange={(open) => !open && setCollectTarget(null)}
       >
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>Collect product money</DialogTitle>
+            <DialogTitle>Collect from {collectTarget?.title}</DialogTitle>
             <DialogDescription>
-              {collectSale?.description} × {collectSale?.quantity} — owing{" "}
-              {formatCurrency(collectSale?.balance || 0)}
+              Owing {formatCurrency(collectOwed)}
+              {(collectTarget?.sales.length || 0) > 1
+                ? ` on ${collectTarget?.sales.length} sales — the oldest is paid first.`
+                : "."}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -1480,7 +1399,7 @@ export function ProductSales() {
               </div>
             </div>
             <p className="text-xs text-muted-foreground">
-              Shows on the daily report page 2 for that date.
+              Shows on the daily report page 2 for {dayLabel(selectedDate)}.
             </p>
           </div>
           <DialogFooter>
@@ -1491,7 +1410,35 @@ export function ProductSales() {
         </DialogContent>
       </Dialog>
 
-      {/* --- receipt for one sale --------------------------------------- */}
+      {/* --- delete confirmation ---------------------------------------------- */}
+      <AlertDialog
+        open={Boolean(pendingDelete)}
+        onOpenChange={(open) => !open && setPendingDelete(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this sale?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingDelete
+                ? `${pendingDelete.description} × ${pendingDelete.quantity} — ${formatCurrency(
+                    pendingDelete.totalPrice
+                  )} (${pendingDelete.clientName || "Walk-in"}). This can't be undone.`
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmDelete}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* --- receipt -------------------------------------------------------- */}
       <Dialog
         open={Boolean(receiptSale)}
         onOpenChange={(open) => !open && setReceiptSale(null)}
@@ -1507,7 +1454,6 @@ export function ProductSales() {
                 : ""}
             </DialogDescription>
           </DialogHeader>
-
           {receiptSale && (
             <div className="max-h-[60vh] overflow-auto rounded-md border bg-white p-2">
               <div style={{ zoom: 0.62 }}>
@@ -1515,7 +1461,6 @@ export function ProductSales() {
               </div>
             </div>
           )}
-
           <DialogFooter className="gap-2 sm:justify-between">
             <p className="text-xs text-muted-foreground">
               A4 PDF named receipt-{receiptSale?.id.slice(0, 8)} …
