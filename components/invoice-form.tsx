@@ -630,26 +630,43 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
 
         <Card>
           <CardHeader className="pb-3">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between space-y-2 sm:space-y-0">
+            <div className="flex items-center justify-between">
               <CardTitle className="text-lg">Invoice Items</CardTitle>
-              <Button
-                type="button"
-                onClick={() =>
-                  append({ description: "", quantity: 1, unitPrice: 0 })
-                }
-                className="w-full sm:w-auto"
-              >
-                <Plus className="h-4 w-4 mr-2" />
-                Add Item
-              </Button>
+              <span className="text-sm text-muted-foreground">
+                {fields.length} {fields.length === 1 ? "item" : "items"}
+              </span>
             </div>
           </CardHeader>
-          <CardContent className="space-y-4">
+          <CardContent className="space-y-3">
             {fields.map((field, index) => (
               <div
                 key={field.id}
-                className="grid grid-cols-1 gap-4 p-4 border rounded"
+                className="grid grid-cols-1 gap-3 rounded-lg border bg-muted/20 p-4"
               >
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-muted-foreground">
+                    Item {index + 1}
+                  </span>
+                  <div className="flex items-center gap-3">
+                    <span className="text-sm font-medium">
+                      {formatCurrency(
+                        (Number(form.watch(`items.${index}.quantity`)) || 0) *
+                          (Number(form.watch(`items.${index}.unitPrice`)) || 0)
+                      )}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => removeItemRow(index)}
+                      disabled={fields.length === 1}
+                      aria-label={`Remove item ${index + 1}`}
+                      className="h-8 w-8 text-red-600 hover:bg-red-50 hover:text-red-700"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
                 <div>
                   <Label>Description</Label>
                   <div className="relative">
@@ -804,26 +821,29 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
                       )}
                   </div>
                 </div>
-                <div className="flex justify-end">
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="sm"
-                    onClick={() => removeItemRow(index)}
-                    disabled={fields.length === 1}
-                    className="w-full sm:w-auto"
-                  >
-                    <Trash2 className="h-4 w-4 mr-2" />
-                    Remove
-                  </Button>
-                </div>
               </div>
             ))}
 
-            <div className="text-right">
-              <p className="text-lg font-semibold">
-                Total: {formatCurrency(calculateTotal())}
-              </p>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() =>
+                append(
+                  { description: "", quantity: 1, unitPrice: 0 },
+                  { focusName: `items.${fields.length}.description` }
+                )
+              }
+              className="w-full border-dashed py-6"
+            >
+              <Plus className="h-4 w-4 mr-2" />
+              Add Item
+            </Button>
+
+            <div className="flex items-center justify-between rounded-lg bg-muted/40 px-4 py-3">
+              <span className="text-sm text-muted-foreground">Total</span>
+              <span className="text-lg font-semibold">
+                {formatCurrency(calculateTotal())}
+              </span>
             </div>
           </CardContent>
         </Card>
