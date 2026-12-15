@@ -113,6 +113,8 @@ export interface Invoice {
   section?: string;
   // Drop-off details, confirmed once per invoice via the required dialog
   // in the invoice form so staff never have to rely on memory at pickup.
+  // Rush order: shown with a countdown ring from drop-off to pickup.
+  isExpress?: boolean;
   hangersBrought?: boolean;
   hangersCount?: number;
   coversBrought?: boolean;

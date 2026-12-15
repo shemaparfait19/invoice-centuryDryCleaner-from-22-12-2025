@@ -30,7 +30,8 @@ import { SERVICES } from "@/lib/services";
 import { searchItemCatalog } from "@/lib/item-catalog";
 import { loadItemCatalog } from "@/lib/item-catalog-db";
 import { useSupabaseStore } from "@/lib/supabase-store";
-import { formatCurrency, formatTime, generateInvoiceId, getLocalDateString, normalizePhoneForMatch } from "@/lib/utils";
+import { PickupQuickPicker } from "@/components/pickup-quick-picker";
+import { formatCurrency, generateInvoiceId, getLocalDateString, normalizePhoneForMatch } from "@/lib/utils";
 import { toast } from "@/hooks/use-toast";
 import type { Client, Invoice, InvoiceItem } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
@@ -67,8 +68,9 @@ const invoiceSchema = z.object({
   paymentMethod: z.string().min(1, "Payment method is required"),
   // Creation date, defaults to today but user can customize
   createdDate: z.string().min(1, "Invoice date is required"),
-  pickupDate: z.string().optional(),
-  pickupTime: z.string().optional(),
+  pickupDate: z.string().min(1, "Choose a pickup day"),
+  pickupTime: z.string().min(1, "Choose a pickup time"),
+  isExpress: z.boolean().optional(),
   notes: z.string().optional(),
   status: z.enum(["pending", "completed", "cancelled"]),
 });
@@ -162,6 +164,7 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
       createdDate: getLocalDateString(),
       pickupDate: "",
       pickupTime: "",
+      isExpress: false,
       notes: "",
       status: "pending",
     },
@@ -206,6 +209,7 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
         ),
         pickupDate: editingInvoice.pickupDate || "",
         pickupTime: editingInvoice.pickupTime || "",
+        isExpress: editingInvoice.isExpress ?? false,
         notes: editingInvoice.notes || "",
         status: editingInvoice.status,
       });
@@ -270,6 +274,22 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
       active.length === 0 ? "UNPAID" : active.length === 1 ? active[0].method : "SPLIT";
     form.setValue("paymentMethod", derived);
   }, [paymentLines, editingId]);
+
+  // Validation failed: say what is missing and bring the pickup picker into
+  // view when that is the problem, instead of a silent no-op.
+  const onInvalid = (errors: Record<string, any>) => {
+    const messages = Object.values(errors)
+      .map((e: any) => e?.message)
+      .filter(Boolean);
+    toast({
+      title: "Some details are missing",
+      description: messages.length ? messages.join(" · ") : "Check the highlighted fields.",
+      variant: "destructive",
+    });
+    if (errors.pickupDate || errors.pickupTime) {
+      document.getElementById("pickup-picker")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  };
 
   const onSubmit = async (data: InvoiceFormData) => {
     try {
@@ -444,6 +464,9 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
         status: data.status,
         pickupDate: data.pickupDate || undefined,
         pickupTime: data.pickupTime || undefined,
+        // Only send the flag when it matters, so non-express saves keep
+        // working before the express migration has been run.
+        isExpress: data.isExpress ? true : editingInvoice?.isExpress ? false : undefined,
         notes: data.notes || undefined,
         hangersBrought: hangersBrought ?? false,
         hangersCount: hangersBrought ? hangersCount : undefined,
@@ -519,7 +542,7 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
   useEffect(() => {
     if (pendingSubmit && dropoffConfirmed) {
       setPendingSubmit(false);
-      form.handleSubmit(onSubmit)();
+      form.handleSubmit(onSubmit, onInvalid)();
     }
   }, [pendingSubmit, dropoffConfirmed]);
 
@@ -541,7 +564,7 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
           <Button
             type="submit"
             disabled={loading}
-            onClick={form.handleSubmit(onSubmit)}
+            onClick={form.handleSubmit(onSubmit, onInvalid)}
             className="w-full sm:w-auto"
           >
             {loading ? "Saving..." : editingId ? "Update" : "Create"} Invoice
@@ -549,7 +572,7 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
         </div>
       </div>
 
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+      <form onSubmit={form.handleSubmit(onSubmit, onInvalid)} className="space-y-4">
         <Card>
           <CardHeader className="pb-3">
             <CardTitle className="text-lg">Client Information</CardTitle>
@@ -1082,28 +1105,19 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <Label htmlFor="pickupDate">Pickup Date (Optional)</Label>
-                <Input
-                  id="pickupDate"
-                  type="date"
-                  {...form.register("pickupDate")}
-                />
-              </div>
-              <div>
-                <Label htmlFor="pickupTime">Pickup Time (Optional)</Label>
-                <Input
-                  id="pickupTime"
-                  type="time"
-                  {...form.register("pickupTime")}
-                />
-                {form.watch("pickupTime") && (
-                  <p className="text-xs text-muted-foreground mt-1">
-                    {formatTime(form.watch("pickupTime"))}
-                  </p>
-                )}
-              </div>
+            <div id="pickup-picker" className="scroll-mt-24">
+            <PickupQuickPicker
+              date={form.watch("pickupDate") || ""}
+              time={form.watch("pickupTime") || ""}
+              onDate={(v) => form.setValue("pickupDate", v, { shouldValidate: true, shouldDirty: true })}
+              onTime={(v) => form.setValue("pickupTime", v, { shouldValidate: true, shouldDirty: true })}
+              dateError={form.formState.errors.pickupDate?.message}
+              timeError={form.formState.errors.pickupTime?.message}
+              isExpress={!!form.watch("isExpress")}
+              onExpress={(v) => form.setValue("isExpress", v, { shouldDirty: true })}
+              excludeInvoiceId={editingId}
+              startedAt={editingInvoice?.createdAt}
+            />
             </div>
 
             <div>
@@ -1167,7 +1181,7 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
           <Button
             type="submit"
             disabled={loading}
-            onClick={form.handleSubmit(onSubmit)}
+            onClick={form.handleSubmit(onSubmit, onInvalid)}
             className="w-full sm:w-auto"
           >
             {loading ? "Saving..." : editingId ? "Update" : "Create"} Invoice

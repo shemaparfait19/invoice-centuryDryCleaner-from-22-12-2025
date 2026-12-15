@@ -16,6 +16,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { TopNav } from "@/components/top-nav";
+import { ExpressCountdown } from "@/components/express-countdown";
 
 type Urgency = "overdue" | "due-soon" | "today" | "upcoming" | "completed";
 
@@ -189,9 +190,21 @@ export default function PickupSchedulePage() {
                   className={`border-l-4 ${meta.border} ${meta.bg}`}
                 >
                   <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="flex items-center gap-4">
+                    {invoice.isExpress && (
+                      <ExpressCountdown
+                        start={invoice.createdAt}
+                        end={pickupAt}
+                        size={72}
+                        done={urgency === "completed"}
+                      />
+                    )}
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-2 flex-wrap">
                         <Badge className={meta.badge}>{meta.label}</Badge>
+                        {invoice.isExpress && (
+                          <Badge className="bg-amber-500 hover:bg-amber-500 text-white">EXPRESS</Badge>
+                        )}
                         <span className="font-mono text-xs text-muted-foreground">
                           {invoice.id}
                         </span>
@@ -213,6 +226,7 @@ export default function PickupSchedulePage() {
                         })}{" "}
                         at {formatTime(invoice.pickupTime)}
                       </div>
+                    </div>
                     </div>
 
                     <div className="flex flex-col sm:items-end gap-2">

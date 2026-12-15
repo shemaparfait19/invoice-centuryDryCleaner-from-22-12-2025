@@ -182,6 +182,34 @@ async function checkCompletedAtColumn(): Promise<boolean> {
   return completedAtColumnReady;
 }
 
+// Looks a client up by phone in the database, ignoring formatting. Matches on
+// the last 9 digits, then confirms with the same rule the app uses everywhere.
+async function findClientByPhone(phone: string): Promise<Client | null> {
+  const key = normalizePhoneForMatch(phone);
+  if (!key) return null;
+  const { data, error } = await supabase
+    .from("clients")
+    .select("*")
+    .ilike("phone", `%${key.slice(-9)}`)
+    .order("created_at", { ascending: true })
+    .limit(20);
+  if (error || !data) return null;
+  const row = data.find((r: any) => normalizePhoneForMatch(r.phone) === key);
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    phone: row.phone,
+    address: row.address || "",
+    visitCount: row.visit_count || 0,
+    rewardClaimed: row.reward_claimed || false,
+    rewardsRedeemed: row.rewards_redeemed || 0,
+    lastVisit: row.last_visit || row.created_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  } as Client;
+}
+
 export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
   invoices: [],
   clients: [],
@@ -427,6 +455,24 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
     try {
       set({ loading: true, error: null });
 
+      // Never create a second record for a phone number that already exists
+      // in any format (0788…, +250788…, 788…). Check the database itself, not
+      // just the loaded list, then fall back on the unique index's 23505.
+      const existing = await findClientByPhone(clientData.phone);
+      if (existing) {
+        set((state) => ({
+          clients: state.clients.some((c) => c.id === existing.id)
+            ? state.clients
+            : [existing, ...state.clients],
+          loading: false,
+        }));
+        toast({
+          title: "Client already registered",
+          description: `${clientData.phone} belongs to ${existing.name}. Using that record instead of creating a duplicate.`,
+        });
+        return existing;
+      }
+
       const { data, error } = await supabase
         .from("clients")
         .insert({
@@ -442,6 +488,20 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
         .single();
 
       if (error) {
+        if (error.code === "23505") {
+          const dup = await findClientByPhone(clientData.phone);
+          if (dup) {
+            set((state) => ({
+              clients: state.clients.some((c) => c.id === dup.id) ? state.clients : [dup, ...state.clients],
+              loading: false,
+            }));
+            toast({
+              title: "Client already registered",
+              description: `${clientData.phone} belongs to ${dup.name}. Using that record.`,
+            });
+            return dup;
+          }
+        }
         console.error("Error adding client:", error);
         throw new Error(`Failed to add client: ${error.message}`);
       }
@@ -519,6 +579,8 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
         .eq("id", id);
 
       if (error) {
+        if (error.code === "23505")
+          throw new Error("Another client already has this phone number. Use that client, or merge them on the Duplicate Clients page.");
         throw new Error(`Failed to update client: ${error.message}`);
       }
 
@@ -646,9 +708,12 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
       const combinedRewardsRedeemed =
         keep.rewardsRedeemed + merging.reduce((sum, c) => sum + c.rewardsRedeemed, 0);
       const bestAddress = keep.address || merging.find((c) => c.address)?.address || null;
-      const earliestVisit = [keep, ...merging]
+      // Most recent visit across the records being merged.
+      const latestVisit = [keep, ...merging]
         .map((c) => c.lastVisit)
-        .sort()[0];
+        .filter(Boolean)
+        .sort()
+        .pop();
 
       // Point every invoice from the duplicates at the surviving record.
       const { error: reassignError } = await supabase
@@ -658,13 +723,22 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
       if (reassignError)
         throw new Error(`Failed to move invoices: ${reassignError.message}`);
 
+      // Product sales linked to a duplicate would otherwise lose their client
+      // (that FK is ON DELETE SET NULL). Older databases have no such column.
+      const { error: salesError } = await supabase
+        .from("extra_sales")
+        .update({ client_id: keepId })
+        .in("client_id", ids);
+      if (salesError && !/client_id|does not exist|schema cache/i.test(salesError.message))
+        throw new Error(`Failed to move product sales: ${salesError.message}`);
+
       const { error: updateError } = await supabase
         .from("clients")
         .update({
           visit_count: combinedVisitCount,
           rewards_redeemed: combinedRewardsRedeemed,
           address: bestAddress,
-          last_visit: earliestVisit,
+          last_visit: latestVisit,
         })
         .eq("id", keepId);
       if (updateError)
@@ -830,6 +904,7 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
             pickupTime: invoice.pickup_time || undefined,
             notes: invoice.notes || undefined,
             section: invoice.section || undefined,
+            isExpress: invoice.is_express ?? false,
             hangersBrought: invoice.hangers_brought ?? undefined,
             hangersCount: invoice.hangers_count ?? undefined,
             coversBrought: invoice.covers_brought ?? undefined,
@@ -950,6 +1025,7 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
             pickupTime: invoice.pickup_time || undefined,
             notes: invoice.notes || undefined,
             section: invoice.section || undefined,
+            isExpress: invoice.is_express ?? false,
             hangersBrought: invoice.hangers_brought ?? undefined,
             hangersCount: invoice.hangers_count ?? undefined,
             coversBrought: invoice.covers_brought ?? undefined,
@@ -1099,6 +1175,7 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
           pickupTime: invoice.pickup_time || undefined,
           notes: invoice.notes || undefined,
           section: invoice.section || undefined,
+          isExpress: invoice.is_express ?? false,
           hangersBrought: invoice.hangers_brought ?? undefined,
           hangersCount: invoice.hangers_count ?? undefined,
           coversBrought: invoice.covers_brought ?? undefined,
@@ -1246,6 +1323,7 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
             pickupTime: invoice.pickup_time || undefined,
             notes: invoice.notes || undefined,
             section: invoice.section || undefined,
+            isExpress: invoice.is_express ?? false,
             hangersBrought: invoice.hangers_brought ?? undefined,
             hangersCount: invoice.hangers_count ?? undefined,
             coversBrought: invoice.covers_brought ?? undefined,
@@ -1391,6 +1469,7 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
           pickupTime: invoice.pickup_time || undefined,
           notes: invoice.notes || undefined,
           section: invoice.section || undefined,
+          isExpress: invoice.is_express ?? false,
           hangersBrought: invoice.hangers_brought ?? undefined,
           hangersCount: invoice.hangers_count ?? undefined,
           coversBrought: invoice.covers_brought ?? undefined,
@@ -1478,6 +1557,9 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
             pickup_time: invoiceData.pickupTime || null,
             notes: invoiceData.notes || null,
             section: invoiceData.section || null,
+            // Only sent when set, so saving still works before
+            // scripts/add-invoice-express.sql has been run.
+            ...(invoiceData.isExpress ? { is_express: true } : {}),
             hangers_brought: invoiceData.hangersBrought ?? null,
             hangers_count: invoiceData.hangersBrought
               ? invoiceData.hangersCount ?? 0
@@ -1508,6 +1590,12 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
           );
           invoiceData.id = generateInvoiceId();
           continue;
+        }
+
+        if (/is_express/.test(error.message || "")) {
+          throw new Error(
+            "Express needs a one-time database update: run scripts/add-invoice-express.sql in Supabase, or save without Express."
+          );
         }
 
         console.error("Invoice insert error:", error);
@@ -1648,6 +1736,7 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
         updateData.pickup_time = updates.pickupTime || null;
       if (updates.notes !== undefined) updateData.notes = updates.notes || null;
       if (updates.section !== undefined) updateData.section = updates.section || null;
+      if (updates.isExpress !== undefined) updateData.is_express = updates.isExpress;
       if (updates.hangersBrought !== undefined) {
         updateData.hangers_brought = updates.hangersBrought;
         updateData.hangers_count = updates.hangersBrought

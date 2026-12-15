@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -51,6 +51,20 @@ import {
 } from "@/components/ui/dialog";
 import { useRouter } from "next/navigation";
 import type { Client } from "@/lib/types";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ClientInsights } from "@/components/client-insights";
+import { ClientRetention } from "@/components/client-retention";
+import {
+  buildClientAnalytics,
+  clientHealth,
+  monthKey,
+  monthLong,
+  type InvoiceRow,
+} from "@/lib/client-analytics";
+
+type ListFilter = "all" | "new" | "active" | "rewards" | "at-risk" | "lost";
+type PageTab = "overview" | "retention" | "list";
+type SortKey = "recent" | "spent" | "name" | "newest";
 
 interface ClientFormData {
   name: string;
@@ -92,6 +106,11 @@ export function ClientManagement() {
   };
   const [statsById, setStatsById] = useState<Record<string, ClientStats>>({});
   const [statsLoading, setStatsLoading] = useState(true);
+  const [invoiceRows, setInvoiceRows] = useState<InvoiceRow[]>([]);
+  const [tab, setTab] = useState<PageTab>("overview");
+  const [listFilter, setListFilter] = useState<ListFilter>("all");
+  const [filterMonth, setFilterMonth] = useState(monthKey(new Date()));
+  const [sortKey, setSortKey] = useState<SortKey>("recent");
 
   const loadClientStats = async () => {
     setStatsLoading(true);
@@ -127,6 +146,7 @@ export function ClientManagement() {
         if (!entry.lastInvoice || createdAt > entry.lastInvoice) entry.lastInvoice = createdAt;
       }
       setStatsById(byClient);
+      setInvoiceRows(allRows);
     } catch (error) {
       console.error("Error loading client invoice stats:", error);
     } finally {
@@ -152,13 +172,109 @@ export function ClientManagement() {
   // Loose search: name match ignores case, and phone match is tolerant of
   // formatting — "0788123456", "+250788123456" and "250 788 123 456" all
   // match the same client regardless of how the search term is typed.
-  const filteredClients = clients.filter((client) => {
+  // Duplicate records of one person (same phone, any format) are folded
+  // into the oldest one, so statistics count each client once even before
+  // the duplicates are merged in the database.
+  const { canonicalOf, duplicateCount } = useMemo(() => {
+    const oldestByPhone = new Map<string, Client>();
+    for (const c of clients) {
+      const key = normalizePhoneForMatch(c.phone);
+      if (!key) continue;
+      const cur = oldestByPhone.get(key);
+      if (!cur || new Date(c.createdAt) < new Date(cur.createdAt)) oldestByPhone.set(key, c);
+    }
+    const map = new Map<string, string>();
+    let dups = 0;
+    for (const c of clients) {
+      const keep = oldestByPhone.get(normalizePhoneForMatch(c.phone));
+      if (keep && keep.id !== c.id) {
+        map.set(c.id, keep.id);
+        dups++;
+      }
+    }
+    return { canonicalOf: map, duplicateCount: dups };
+  }, [clients]);
+
+  const uniqueClients = useMemo(
+    () => clients.filter((c) => !canonicalOf.has(c.id)),
+    [clients, canonicalOf]
+  );
+
+  const analytics = useMemo(
+    () =>
+      buildClientAnalytics(
+        canonicalOf.size
+          ? invoiceRows.map((r) =>
+              canonicalOf.has(r.client_id) ? { ...r, client_id: canonicalOf.get(r.client_id)! } : r
+            )
+          : invoiceRows,
+        uniqueClients
+      ),
+    [invoiceRows, uniqueClients, canonicalOf]
+  );
+
+  const matchesSearch = (client: Client) => {
     const q = searchTerm.trim().toLowerCase();
     if (!q) return true;
     if (client.name.toLowerCase().includes(q)) return true;
     const qDigits = normalizePhoneForMatch(searchTerm);
     return qDigits.length > 0 && normalizePhoneForMatch(client.phone).includes(qDigits);
-  });
+  };
+
+  const healthMap = useMemo(() => clientHealth(analytics), [analytics]);
+  const matchesFilter = (client: Client) => {
+    switch (listFilter) {
+      case "new":
+        return analytics.firstMonth.get(client.id) === filterMonth;
+      case "active":
+        return analytics.spendByClientMonth.get(client.id)?.has(filterMonth) ?? false;
+      case "rewards":
+        return getRewardsAvailable(client) > 0;
+      case "at-risk":
+        return healthMap.get(client.id)?.health === "at-risk";
+      case "lost": {
+        const h = healthMap.get(client.id)?.health;
+        return h === "lost" || h === "one-time";
+      }
+      default:
+        return true;
+    }
+  };
+
+  const filteredClients = clients
+    .filter((c) => matchesSearch(c) && matchesFilter(c))
+    .sort((a, b) => {
+      switch (sortKey) {
+        case "spent":
+          return (statsById[b.id]?.totalSpent ?? 0) - (statsById[a.id]?.totalSpent ?? 0);
+        case "name":
+          return a.name.localeCompare(b.name);
+        case "newest":
+          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+        default:
+          return (
+            (analytics.lastVisit.get(b.id)?.getTime() ?? 0) -
+            (analytics.lastVisit.get(a.id)?.getTime() ?? 0)
+          );
+      }
+    });
+
+  const filterCounts = useMemo(() => {
+    const thisM = filterMonth;
+    let n = 0, act = 0, rew = 0, risk = 0, lost = 0;
+    for (const c of clients) {
+      if (analytics.firstMonth.get(c.id) === thisM) n++;
+      if (analytics.spendByClientMonth.get(c.id)?.has(thisM)) act++;
+      if (getRewardsAvailable(c) > 0) rew++;
+      const h = healthMap.get(c.id)?.health;
+      if (h === "at-risk") risk++;
+      if (h === "lost" || h === "one-time") lost++;
+    }
+    return { all: clients.length, new: n, active: act, rewards: rew, "at-risk": risk, lost };
+  }, [clients, analytics, healthMap, filterMonth]);
+
+  const daysSince = (d: Date | null) =>
+    d ? Math.floor((Date.now() - d.getTime()) / (24 * 60 * 60 * 1000)) : null;
 
   const getClientStats = (clientId: string): ClientStats =>
     statsById[clientId] ?? {
@@ -198,7 +314,7 @@ export function ClientManagement() {
           rewardsRedeemed: 0,
           lastVisit: new Date().toISOString(),
         });
-        toast({ title: "Client created successfully!" });
+        // The store already says "added" or "already registered".
       }
 
       handleCancel();
@@ -247,7 +363,13 @@ export function ClientManagement() {
     <div className="space-y-4 sm:space-y-6 p-4">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between space-y-4 sm:space-y-0">
         <div className="flex items-center gap-2">
-          <h1 className="text-xl sm:text-2xl font-bold">Client Management</h1>
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold leading-tight">Clients</h1>
+            <p className="text-xs text-muted-foreground">
+              {clients.length.toLocaleString()} clients ·{" "}
+              {filterCounts.active.toLocaleString()} served in {monthLong(filterMonth)}
+            </p>
+          </div>
           <Button
             variant="outline"
             size="sm"
@@ -264,7 +386,10 @@ export function ClientManagement() {
             <Input
               placeholder="Search clients..."
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              onChange={(e) => {
+                setSearchTerm(e.target.value);
+                if (e.target.value.trim()) setTab("list");
+              }}
               className="pl-10 w-full sm:w-64"
             />
           </div>
@@ -281,6 +406,18 @@ export function ClientManagement() {
         <p className="text-xs text-muted-foreground -mt-2">
           Loading invoice stats for all clients…
         </p>
+      )}
+
+      {duplicateCount > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
+          <span>
+            <strong>{duplicateCount}</strong> duplicate client record{duplicateCount === 1 ? "" : "s"} found (same phone
+            number). Statistics already count each person once; merge them to clean up their history.
+          </span>
+          <Button size="sm" variant="outline" onClick={() => router.push("/admin/duplicate-clients")}>
+            Review &amp; merge
+          </Button>
+        </div>
       )}
 
       {/* Client Form Dialog */}
@@ -347,6 +484,92 @@ export function ClientManagement() {
         </DialogContent>
       </Dialog>
 
+      <Tabs value={tab} onValueChange={(v) => setTab(v as PageTab)}>
+        <TabsList>
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="retention" className="gap-1.5">
+            Retention
+            {filterCounts["at-risk"] > 0 && (
+              <span className="rounded-full bg-amber-500 text-white text-[10px] font-bold px-1.5 leading-4">
+                {filterCounts["at-risk"]}
+              </span>
+            )}
+          </TabsTrigger>
+          <TabsTrigger value="list">All clients</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="overview" className="mt-4">
+          <ClientInsights
+            analytics={analytics}
+            clients={uniqueClients}
+            loading={statsLoading}
+            onOpenClient={(id) => router.push(`/clients/${id}`)}
+            onShowClients={(filter, month) => {
+              setListFilter(filter);
+              setFilterMonth(month);
+              setSearchTerm("");
+              setTab("list");
+            }}
+          />
+        </TabsContent>
+
+        <TabsContent value="retention" className="mt-4">
+          <ClientRetention
+            analytics={analytics}
+            clients={uniqueClients}
+            loading={statsLoading}
+            onOpenClient={(id) => router.push(`/clients/${id}`)}
+          />
+        </TabsContent>
+
+        <TabsContent value="list" className="mt-4 space-y-4">
+      {/* Filters + sort: one row, above the list */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
+        <div className="flex flex-wrap gap-1.5">
+          {(
+            [
+              ["all", "All", filterCounts.all],
+              ["new", `New in ${monthLong(filterMonth)}`, filterCounts.new],
+              ["active", `Served in ${monthLong(filterMonth)}`, filterCounts.active],
+              ["rewards", "Reward ready", filterCounts.rewards],
+              ["at-risk", "At risk", filterCounts["at-risk"]],
+              ["lost", "Lost / never returned", filterCounts.lost],
+            ] as [ListFilter, string, number][]
+          ).map(([key, label, count]) => (
+            <button
+              key={key}
+              onClick={() => setListFilter(key)}
+              className={`rounded-full border px-3 py-1 text-xs sm:text-sm transition-colors ${
+                listFilter === key
+                  ? "bg-primary text-primary-foreground border-primary"
+                  : "bg-background hover:bg-muted"
+              }`}
+            >
+              {label}
+              <span className={`ml-1.5 tabular-nums ${listFilter === key ? "opacity-80" : "text-muted-foreground"}`}>
+                {count}
+              </span>
+            </button>
+          ))}
+        </div>
+        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+          Sort
+          <select
+            value={sortKey}
+            onChange={(e) => setSortKey(e.target.value as SortKey)}
+            className="h-9 rounded-md border bg-background px-2 text-sm text-foreground"
+          >
+            <option value="recent">Last visit</option>
+            <option value="spent">Top spenders</option>
+            <option value="newest">Newest clients</option>
+            <option value="name">Name A–Z</option>
+          </select>
+        </label>
+      </div>
+      <p className="text-xs text-muted-foreground -mt-2">
+        Showing {filteredClients.length.toLocaleString()} of {clients.length.toLocaleString()}
+      </p>
+
       {/* Clients Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
         {filteredClients.map((client) => {
@@ -355,7 +578,12 @@ export function ClientManagement() {
             <Card key={client.id} className="hover:shadow-lg transition-shadow">
               <CardHeader>
                 <div className="flex items-center justify-between">
-                  <CardTitle className="text-lg">{client.name}</CardTitle>
+                  <CardTitle className="text-lg flex items-center gap-2">
+                    {client.name}
+                    {analytics.firstMonth.get(client.id) === monthKey(new Date()) && (
+                      <span className="rounded bg-primary/10 text-primary text-[10px] font-semibold px-1.5 py-0.5">NEW</span>
+                    )}
+                  </CardTitle>
                   {client.visitCount >= 5 && (
                     <Badge className="bg-amber-500 text-white">
                       <Award className="h-3 w-3 mr-1" />
@@ -409,6 +637,15 @@ export function ClientManagement() {
                       <span>
                         <strong>Last Visit:</strong>{" "}
                         {stats.lastInvoice.toLocaleDateString()}
+                        {(() => {
+                          const d = daysSince(stats.lastInvoice);
+                          if (d === null) return null;
+                          return (
+                            <span className={d > 90 ? " text-amber-700 font-medium" : ""}>
+                              {" "}({d === 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`})
+                            </span>
+                          );
+                        })()}
                       </span>
                     </div>
                   )}
@@ -488,13 +725,15 @@ export function ClientManagement() {
           <CardContent className="text-center py-8">
             <Users className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
             <p className="text-muted-foreground">
-              {searchTerm
-                ? "No clients found matching your search."
+              {searchTerm || listFilter !== "all"
+                ? "No clients match this search or filter."
                 : "No clients yet. Add your first client!"}
             </p>
           </CardContent>
         </Card>
       )}
+        </TabsContent>
+      </Tabs>
 
       {/* Delete Confirmation Dialog */}
       <AlertDialog

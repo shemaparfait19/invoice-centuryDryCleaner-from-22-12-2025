@@ -14,6 +14,7 @@ import {
 import { InvoiceStatusManager } from "@/components/invoice-status-manager";
 import { formatCurrency, formatTime } from "@/lib/utils";
 import type { Invoice } from "@/lib/types";
+import { ExpressCountdown, pickupDateTime } from "@/components/express-countdown";
 
 interface InvoiceDashboardCardProps {
   invoice: Invoice;
@@ -60,10 +61,21 @@ export function InvoiceDashboardCard({
     >
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between">
-          <CardTitle className="text-sm font-medium">
+          <CardTitle className="text-sm font-medium flex items-center gap-1.5">
             {invoice.client.name}
+            {invoice.isExpress && (
+              <Badge className="bg-amber-500 hover:bg-amber-500 text-white text-[10px] px-1.5">EXPRESS</Badge>
+            )}
           </CardTitle>
           <div className="flex items-center gap-2">
+            {invoice.isExpress && invoice.status !== "cancelled" && pickupDateTime(invoice.pickupDate, invoice.pickupTime) && (
+              <ExpressCountdown
+                start={invoice.createdAt}
+                end={pickupDateTime(invoice.pickupDate, invoice.pickupTime)!}
+                size={44}
+                done={invoice.status === "completed"}
+              />
+            )}
             {getStatusIcon(invoice.status)}
             {isPickupDue() && (
               <Badge className="bg-orange-600 text-white text-xs">
