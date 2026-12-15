@@ -173,6 +173,21 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
     name: "items",
   });
 
+  // After "Add Item", bring the whole new item into view (top of screen, so
+  // the phone keyboard doesn't cover it) and focus its description field.
+  const scrollToItemRef = useRef<number | null>(null);
+  useEffect(() => {
+    const index = scrollToItemRef.current;
+    if (index === null) return;
+    scrollToItemRef.current = null;
+    const el = document.getElementById(`invoice-item-${index}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    el.querySelector<HTMLInputElement>("input, textarea")?.focus({
+      preventScroll: true,
+    });
+  }, [fields.length]);
+
   // Item suggestions come from the shop's own list (/items).
   useEffect(() => {
     loadItemCatalog();
@@ -641,7 +656,8 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
             {fields.map((field, index) => (
               <div
                 key={field.id}
-                className="grid grid-cols-1 gap-3 rounded-lg border bg-muted/20 p-4"
+                id={`invoice-item-${index}`}
+                className="grid grid-cols-1 gap-3 rounded-lg border bg-muted/20 p-4 scroll-mt-20"
               >
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-semibold text-muted-foreground">
@@ -827,12 +843,13 @@ export function InvoiceForm({ editingId, onSave, onCancel }: InvoiceFormProps) {
             <Button
               type="button"
               variant="outline"
-              onClick={() =>
+              onClick={() => {
+                scrollToItemRef.current = fields.length;
                 append(
                   { description: "", quantity: 1, unitPrice: 0 },
-                  { focusName: `items.${fields.length}.description` }
-                )
-              }
+                  { shouldFocus: false }
+                );
+              }}
               className="w-full border-dashed py-6"
             >
               <Plus className="h-4 w-4 mr-2" />
