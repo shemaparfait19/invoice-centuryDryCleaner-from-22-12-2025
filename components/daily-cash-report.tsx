@@ -2,9 +2,9 @@
 
 // Daily Business Report — printed once a day, money only.
 //
-// Deliberately minimal and anonymous: it counts what was sold on the chosen
-// day (invoices created that day, plus products sold), never client names,
-// phone numbers or invoice numbers. Payments collected today on invoices made
+// It counts what was sold on the chosen day (invoices created that day, plus
+// products sold). The "by invoice" view names each invoice's client; phone
+// numbers and invoice numbers are never printed. Payments collected today on invoices made
 // on an earlier day (old debt) are NOT included — this report is the day's
 // business, not the day's cash.
 
@@ -16,7 +16,13 @@ import { formatCurrency, getLocalDateString } from "@/lib/utils";
 import { lookupItemName } from "@/lib/item-catalog";
 import { loadItemCatalog } from "@/lib/item-catalog-db";
 import { toast } from "@/hooks/use-toast";
-import { fetchDailyCashReport, parseLocalYmd } from "@/lib/daily-cash-report";
+import {
+  fetchDailyCashReport,
+  fetchReportComment,
+  parseLocalYmd,
+  saveReportComment,
+} from "@/lib/daily-cash-report";
+import { useSupabaseStore } from "@/lib/supabase-store";
 import { fetchStock, type StockRow } from "@/lib/product-stock";
 import {
   buildReport,
@@ -47,6 +53,8 @@ interface Bucket {
 interface GroupedLine extends Bucket {
   key: string;
   label: string;
+  // Whose invoice it is; only filled in the "by invoice" view.
+  client?: string | null;
 }
 
 function hasValue(bucket?: Bucket): boolean {
@@ -270,6 +278,35 @@ export function DailyCashReport() {
   const [stockRows, setStockRows] = useState<StockRow[]>([]);
   const [data, setData] = useState<DailyCashReportData | null>(null);
   const [loading, setLoading] = useState(false);
+  // Written comment on page 1, one per day.
+  const currentUserName = useSupabaseStore((state) => state.currentUserName);
+  const [comment, setComment] = useState("");
+  const [savedComment, setSavedComment] = useState("");
+  const [commentOnline, setCommentOnline] = useState(true);
+  const [savingComment, setSavingComment] = useState(false);
+
+  const saveComment = async () => {
+    const ymd = loadedDate || selectedDate;
+    setSavingComment(true);
+    try {
+      const result = await saveReportComment(ymd, comment, currentUserName);
+      setSavedComment(comment);
+      setCommentOnline(result.savedOnline);
+      toast({
+        title: result.savedOnline
+          ? "Comment saved"
+          : "Comment saved on this device only",
+      });
+    } catch (error: any) {
+      toast({
+        title: "Could not save the comment",
+        description: error?.message,
+        variant: "destructive",
+      });
+    } finally {
+      setSavingComment(false);
+    }
+  };
 
   const load = useCallback(async (ymd: string) => {
     setLoading(true);
@@ -284,6 +321,16 @@ export function DailyCashReport() {
       fetchStock(ymd)
         .then((stock) => setStockRows(stock.rows))
         .catch(() => setStockRows([]));
+      fetchReportComment(ymd)
+        .then((result) => {
+          setComment(result.comment);
+          setSavedComment(result.comment);
+          setCommentOnline(result.savedOnline);
+        })
+        .catch(() => {
+          setComment("");
+          setSavedComment("");
+        });
     } catch (error: any) {
       setData(null);
       setLoadedDate(null);
@@ -441,8 +488,8 @@ export function DailyCashReport() {
 
   // The day can be read two ways: by garment group (the totals the boss
   // signs) or invoice by invoice (what actually came in, in the order it
-  // came). Both print the same money. Neither shows client details or an
-  // invoice number.
+  // came). Both print the same money. The invoice view also names the
+  // client each invoice belongs to.
   const [groupBy, setGroupBy] = useState<"item" | "invoice">("item");
 
   // Invoice-by-invoice rows for the clothes table: only invoices that are
@@ -486,6 +533,7 @@ export function DailyCashReport() {
     return invoiceClothesRows.map((row) => ({
       key: row.key,
       label: row.items,
+      client: row.client ?? null,
       qty: row.qty,
       cash: row.cash,
       momo: row.momo,
@@ -509,6 +557,7 @@ export function DailyCashReport() {
     return [
       ...manual.map((row) => ({
         key: row.key,
+        client: row.client ?? null,
         label:
           row.qty > 1 ? `${row.items} x${row.qty}` : row.items,
         qty: row.qty,
@@ -520,6 +569,7 @@ export function DailyCashReport() {
       ...productInvoiceRows.map((row) => ({
         key: row.key,
         label: row.items,
+        client: row.client ?? null,
         qty: row.qty,
         cash: row.cash,
         momo: row.momo,
@@ -540,6 +590,7 @@ export function DailyCashReport() {
       return pastInvoiceRows.map((row) => ({
         key: row.key,
         label: row.items,
+        client: row.client ?? null,
         qty: row.qty,
         cash: row.cash,
         momo: row.momo,
@@ -660,6 +711,9 @@ export function DailyCashReport() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-muted print:bg-transparent">
+                  {groupBy === "invoice" && (
+                    <th className={`${cell} text-left`}>Client</th>
+                  )}
                   <th className={`${cell} text-left`}>Items</th>
                   <th className={`${cell} text-right`}>Quantity</th>
                   <th className={`${cell} text-right`}>Cash</th>
@@ -673,7 +727,7 @@ export function DailyCashReport() {
                   <tr>
                     <td
                       className={`${cell} text-muted-foreground`}
-                      colSpan={6}
+                      colSpan={groupBy === "invoice" ? 7 : 6}
                     >
                       No clothes received today.
                     </td>
@@ -681,6 +735,11 @@ export function DailyCashReport() {
                 )}
                 {clothesLines.map((line) => (
                   <tr key={line.key}>
+                    {groupBy === "invoice" && (
+                      <td className={`${cell} text-xs leading-snug font-medium`}>
+                        {line.client || "—"}
+                      </td>
+                    )}
                     <td
                       className={`${cell} ${
                         groupBy === "invoice" ? "text-xs leading-snug" : ""
@@ -708,7 +767,7 @@ export function DailyCashReport() {
               </tbody>
               <tfoot>
                 <tr className="font-bold">
-                  <td className={cell}>TOTAL</td>
+                  <td className={cell} colSpan={groupBy === "invoice" ? 2 : 1}>TOTAL</td>
                   <td className={`${cell} text-right`}>{clothesLinesTotal.qty}</td>
                   <td className={`${cell} text-right`}>
                     {formatCurrency(clothesLinesTotal.cash)}
@@ -734,6 +793,9 @@ export function DailyCashReport() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-muted print:bg-transparent">
+                  {groupBy === "invoice" && (
+                    <th className={`${cell} text-left`}>Client</th>
+                  )}
                   <th className={`${cell} text-left`}>Products</th>
                   <th className={`${cell} text-right`}>Quantity</th>
                   <th className={`${cell} text-right`}>Cash</th>
@@ -747,7 +809,7 @@ export function DailyCashReport() {
                   <tr>
                     <td
                       className={`${cell} text-muted-foreground`}
-                      colSpan={6}
+                      colSpan={groupBy === "invoice" ? 7 : 6}
                     >
                       No products sold today.
                     </td>
@@ -755,6 +817,11 @@ export function DailyCashReport() {
                 )}
                 {productLines.map((line) => (
                   <tr key={line.key}>
+                    {groupBy === "invoice" && (
+                      <td className={`${cell} text-xs leading-snug font-medium`}>
+                        {line.client || "—"}
+                      </td>
+                    )}
                     <td
                       className={`${cell} ${
                         groupBy === "invoice" ? "text-xs leading-snug" : ""
@@ -782,7 +849,7 @@ export function DailyCashReport() {
               </tbody>
               <tfoot>
                 <tr className="font-bold">
-                  <td className={cell}>TOTAL</td>
+                  <td className={cell} colSpan={groupBy === "invoice" ? 2 : 1}>TOTAL</td>
                   <td className={`${cell} text-right`}>{productLinesTotal.qty}</td>
                   <td className={`${cell} text-right`}>
                     {formatCurrency(productLinesTotal.cash)}
@@ -827,6 +894,50 @@ export function DailyCashReport() {
               <p className="mt-2 border-t border-black pt-2 text-base font-bold">
                 GRAND TOTAL RECEIVED: {formatCurrency(grandTotal)}
               </p>
+            </div>
+
+            <h3 className="mb-1 mt-5 font-bold">COMMENT</h3>
+            <div className="no-print space-y-2">
+              <textarea
+                value={comment}
+                onChange={(event) => setComment(event.target.value)}
+                rows={4}
+                placeholder="Write a comment about this day (shortages, problems, notes for the boss)…"
+                className="w-full rounded-md border border-input bg-background p-2 text-sm"
+              />
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  size="sm"
+                  onClick={saveComment}
+                  disabled={savingComment || comment === savedComment}
+                >
+                  {savingComment ? "Saving..." : "Save comment"}
+                </Button>
+                {comment !== savedComment && (
+                  <span className="text-xs text-amber-600">Not saved yet</span>
+                )}
+                {!commentOnline && (
+                  <span className="text-xs text-muted-foreground">
+                    Saved on this device only. Run
+                    scripts/add-daily-report-comment.sql to share it.
+                  </span>
+                )}
+              </div>
+            </div>
+            {/* The printed page shows the written comment, or blank lines to
+                write on by hand. */}
+            <div className="print-only hidden text-sm print:block">
+              {savedComment.trim() ? (
+                <p className="whitespace-pre-wrap border border-black p-2">
+                  {savedComment}
+                </p>
+              ) : (
+                <div className="space-y-5 pt-3">
+                  <div className="border-b border-black" />
+                  <div className="border-b border-black" />
+                  <div className="border-b border-black" />
+                </div>
+              )}
             </div>
 
             {stockRows.length > 0 && (
@@ -905,6 +1016,9 @@ export function DailyCashReport() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="bg-muted print:bg-transparent">
+                    {groupBy === "invoice" && (
+                      <th className={`${cell} text-left`}>Client</th>
+                    )}
                     <th className={`${cell} text-left`}>Items</th>
                     <th className={`${cell} text-right`}>Quantity</th>
                     <th className={`${cell} text-right`}>Cash</th>
@@ -917,7 +1031,7 @@ export function DailyCashReport() {
                     <tr>
                       <td
                         className={`${cell} text-muted-foreground`}
-                        colSpan={5}
+                        colSpan={groupBy === "invoice" ? 6 : 5}
                       >
                         Nothing from earlier invoices was paid today.
                       </td>
@@ -925,6 +1039,11 @@ export function DailyCashReport() {
                   )}
                   {pastClothesLines.map((line) => (
                     <tr key={line.key}>
+                      {groupBy === "invoice" && (
+                        <td className={`${cell} text-xs leading-snug font-medium`}>
+                          {line.client || "—"}
+                        </td>
+                      )}
                       <td
                         className={`${cell} ${
                           groupBy === "invoice" ? "text-xs leading-snug" : ""
@@ -949,7 +1068,9 @@ export function DailyCashReport() {
                 </tbody>
                 <tfoot>
                   <tr className="font-bold">
-                    <td className={cell}>TOTAL</td>
+                    <td className={cell} colSpan={groupBy === "invoice" ? 2 : 1}>
+                      TOTAL
+                    </td>
                     <td className={`${cell} text-right`}>
                       {pastClothesLinesTotal.qty}
                     </td>

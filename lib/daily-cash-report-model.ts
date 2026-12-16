@@ -34,6 +34,8 @@ export interface ReportInvoice {
   status: string;
   paymentMethod: string;
   createdAt: string;
+  // Whose invoice it is, printed in the "by invoice" view.
+  clientName?: string | null;
   items: ReportSaleItem[];
   payments: ReportInvoicePayment[];
 }
@@ -50,6 +52,7 @@ export interface ReportPayment {
   createdAt: string;
   invoiceCreatedAt: string;
   invoiceStatus: string;
+  clientName?: string | null;
   items: ReportSaleItem[];
 }
 
@@ -327,6 +330,8 @@ export interface SaleRow {
   // offer a delete for it. Invoice item rows never carry this.
   sourceId?: string;
   deletable?: boolean;
+  // Who bought it (manual product sales), for the "by invoice" view.
+  client?: string | null;
 }
 
 // A row of the A. Sales table in either view. "By item" rows come from
@@ -334,6 +339,8 @@ export interface SaleRow {
 export interface ReportTableRow {
   key: string;
   items: string;
+  // The invoice's client, for the "by invoice" view.
+  client?: string | null;
   qty: number;
   cash: number;
   momo: number;
@@ -562,6 +569,7 @@ export function buildReport(
     // used to keep the rows in the order the clothes came in.
     invoiceRows.push({
       key: `inv-${invoice.id}`,
+      client: invoice.clientName ?? null,
       items: lines
         .map(
           (line) =>
@@ -591,6 +599,7 @@ export function buildReport(
     }
     rows.push({
       key: `extra-${sale.id}`,
+      client: sale.clientName ?? null,
       // Products keep their full name: the size in brackets ("Ijerekani",
       // "Akabido 5L") is what tells two detergents apart on the report.
       items: sale.description.trim(),
@@ -759,6 +768,7 @@ export function buildReport(
     // for an invoice billed on an earlier day, so it reads as that invoice.
     invoiceRows.push({
       key: `old-inv-${payment.id}`,
+      client: payment.clientName ?? null,
       items: `${summarizeItemList(items)} (old debt)`,
       qty: items.reduce((sum, item) => sum + item.quantity, 0),
       cash: payment.method === "CASH" ? payment.amount : 0,

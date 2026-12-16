@@ -73,6 +73,13 @@ function toItems(rawItems: any): ReportSaleItem[] {
   }));
 }
 
+// The joined client comes back as an object, or an array on some setups.
+function clientNameOf(raw: any): string | null {
+  const client = Array.isArray(raw) ? raw[0] : raw;
+  const name = typeof client?.name === "string" ? client.name.trim() : "";
+  return name || null;
+}
+
 function toPayment(raw: any): ReportInvoicePayment {
   return {
     id: raw.id,
@@ -100,6 +107,7 @@ export async function fetchDailyCashReport(
   // --- invoices created on the selected day -------------------------------
   const invoiceSelect = `
     id, total, status, payment_method, created_at,
+    client:clients(name),
     invoice_items(description, quantity, total_price),
     payments(*)
   `;
@@ -129,6 +137,7 @@ export async function fetchDailyCashReport(
           status: raw.status,
           paymentMethod: String(raw.payment_method || ""),
           createdAt: raw.created_at,
+          clientName: clientNameOf(raw.client),
           items: toItems(raw.invoice_items),
           payments: (Array.isArray(raw.payments) ? raw.payments : [])
             .map((payment: any) => toPayment(payment))
@@ -148,9 +157,9 @@ export async function fetchDailyCashReport(
   {
     const paymentSelect = hasPaymentColumns
       ? `id, invoice_id, amount, method, account, status, created_at,
-         invoice:invoices!inner(id, status, created_at, invoice_items(description, quantity, total_price))`
+         invoice:invoices!inner(id, status, created_at, client:clients(name), invoice_items(description, quantity, total_price))`
       : `id, invoice_id, amount, method, created_at,
-         invoice:invoices!inner(id, status, created_at, invoice_items(description, quantity, total_price))`;
+         invoice:invoices!inner(id, status, created_at, client:clients(name), invoice_items(description, quantity, total_price))`;
 
     const pageSize = 1000;
     let page = 0;
@@ -186,6 +195,7 @@ export async function fetchDailyCashReport(
           createdAt: raw.created_at,
           invoiceCreatedAt: invoice.created_at,
           invoiceStatus: invoice.status,
+          clientName: clientNameOf(invoice.client),
           items: toItems(invoice.invoice_items),
         });
       }
@@ -215,6 +225,10 @@ export async function fetchDailyCashReport(
       amountPaidCash: Number(row.amount_paid_cash || 0),
       amountPaidMomo: Number(row.amount_paid_momo || 0),
       account: (row.account as MoneyAccount | null) ?? null,
+      clientName:
+        typeof row.client_name === "string" && row.client_name.trim()
+          ? row.client_name.trim()
+          : null,
     }));
   } catch {
     issues.push(
@@ -678,4 +692,47 @@ export async function addExtraSale(input: {
     }
     throw new Error(error.message);
   }
+}
+
+// --- written comment on page 1 -------------------------------------------
+// Stored in daily_report_comments (scripts/add-daily-report-comment.sql).
+// Until that table exists the comment is kept on this device only, so typing
+// is never lost.
+const commentKey = (ymd: string) => `daily-report-comment:${ymd}`;
+
+export async function fetchReportComment(
+  ymd: string
+): Promise<{ comment: string; savedOnline: boolean }> {
+  const { data, error } = await supabase
+    .from("daily_report_comments")
+    .select("comment")
+    .eq("report_date", ymd)
+    .maybeSingle();
+  if (error) {
+    const local =
+      typeof window !== "undefined" ? localStorage.getItem(commentKey(ymd)) : null;
+    return { comment: local || "", savedOnline: false };
+  }
+  return { comment: (data as any)?.comment || "", savedOnline: true };
+}
+
+export async function saveReportComment(
+  ymd: string,
+  comment: string,
+  updatedBy?: string | null
+): Promise<{ savedOnline: boolean }> {
+  const { error } = await supabase.from("daily_report_comments").upsert(
+    {
+      report_date: ymd,
+      comment,
+      updated_by: updatedBy || null,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "report_date" }
+  );
+  if (error) {
+    if (typeof window !== "undefined") localStorage.setItem(commentKey(ymd), comment);
+    return { savedOnline: false };
+  }
+  return { savedOnline: true };
 }
