@@ -490,7 +490,7 @@ export function DailyCashReport() {
   // signs) or invoice by invoice (what actually came in, in the order it
   // came). Both print the same money. The invoice view also names the
   // client each invoice belongs to.
-  const [groupBy, setGroupBy] = useState<"item" | "invoice">("item");
+  const [groupBy, setGroupBy] = useState<"item" | "invoice">("invoice");
 
   // Invoice-by-invoice rows for the clothes table: only invoices that are
   // clothes (a detergent-only invoice belongs under products), one row each.
