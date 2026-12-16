@@ -114,18 +114,26 @@ export function RecordPaymentButton({
   size = "sm",
   variant = "outline",
   label = "Record Payment",
+  onRecorded,
 }: {
   invoice: Invoice;
   size?: "sm" | "default";
   variant?: "outline" | "default" | "ghost";
   label?: string;
+  onRecorded?: (updated: Invoice) => void;
 }) {
   const { addPayments } = useSupabaseStore();
   const [open, setOpen] = useState(false);
   const [lines, setLines] = useState<PaymentLine[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  // What this button itself recorded. An invoice opened through search is a
+  // copy the store does not refresh, so without this the button would keep
+  // offering the old balance and invite a second payment.
+  const [knownBalance, setKnownBalance] = useState<number | null>(null);
 
-  const { balanceDue } = getPaymentFacts(invoice);
+  const facts = getPaymentFacts(invoice);
+  const balanceDue =
+    knownBalance === null ? facts.balanceDue : Math.min(facts.balanceDue, knownBalance);
   if (balanceDue <= 0) return null;
 
   const openDialog = () => {
@@ -174,9 +182,10 @@ export function RecordPaymentButton({
   const canSubmit = totalEntered > 0 && totalEntered <= balanceDue + 1;
 
   const submit = async () => {
+    if (submitting) return;
     setSubmitting(true);
     try {
-      await addPayments(
+      const result = await addPayments(
         invoice.id,
         lines
           .map((l) => ({
@@ -191,6 +200,14 @@ export function RecordPaymentButton({
           }))
           .filter((l) => l.amount > 0)
       );
+      setKnownBalance(result.balanceDue);
+      onRecorded?.({
+        ...invoice,
+        payments: result.payments,
+        amountPaid: result.amountPaid,
+        balanceDue: result.balanceDue,
+        paid: result.balanceDue <= 0,
+      });
       setOpen(false);
     } catch {
       // Store already surfaced a toast explaining why.

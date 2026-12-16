@@ -87,7 +87,11 @@ interface SupabaseStore {
       account?: MoneyAccount | null;
       status?: "confirmed" | "pending";
     }[]
-  ) => Promise<void>;
+  ) => Promise<{
+    payments: NonNullable<Invoice["payments"]>;
+    amountPaid: number;
+    balanceDue: number;
+  }>;
   // Corrects a mistake in an already-recorded payment (wrong amount or
   // method) instead of only being able to delete it or wipe all payments.
   updatePayment: (
@@ -1752,6 +1756,32 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
       if ((updates as any).createdAt)
         updateData.created_at = (updates as any).createdAt;
 
+      // The money already taken on this invoice. Editing items after payment
+      // used to lower the total below it silently (8,500 paid, then edited to
+      // 7,500), which reads as an overpayment on every report.
+      const { data: before } = await supabase
+        .from("invoices")
+        .select("total, payments(amount)")
+        .eq("id", id)
+        .single();
+      const beforeTotal = parseFloat((before as any)?.total) || 0;
+      const alreadyPaid = ((before as any)?.payments || []).reduce(
+        (sum: number, p: any) => sum + (parseFloat(p.amount) || 0),
+        0
+      );
+      if (updates.total !== undefined && updates.total < alreadyPaid - 1) {
+        toast({
+          title: "Total is lower than what was already paid",
+          description: `${alreadyPaid.toLocaleString()} has been paid on this invoice. Remove or edit that payment first, then change the items.`,
+          variant: "destructive",
+        });
+        set({ loading: false });
+        throw new Error("New total is below the amount already paid");
+      }
+      if (updates.total !== undefined) {
+        updateData.paid = alreadyPaid >= updates.total - 1;
+      }
+
       const { error: invoiceError } = await supabase
         .from("invoices")
         .update(updateData)
@@ -1801,18 +1831,36 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
       await get().loadInvoices();
       set({ loading: false });
 
-      // audit log
+      // audit log: a small, plain record. The whole edit form (client record,
+      // dates, nested objects) was sent before and has not been saved since
+      // 16 Aug 2026, and the error was never checked.
       try {
         const { currentUserPhone, currentUserName } = get();
-        await supabase.from("audit_logs").insert({
+        const { error: auditError } = await supabase.from("audit_logs").insert({
           action: "update",
           entity_type: "invoice",
           entity_id: id,
           actor_phone: currentUserPhone,
           actor_name: currentUserName,
-          changes: updates as any,
+          changes: {
+            total_before: beforeTotal,
+            total_after: updates.total ?? beforeTotal,
+            paid_before_edit: alreadyPaid,
+            ...(updates.items
+              ? {
+                  items: updates.items.map(
+                    (item) => `${item.description} x${item.quantity} @${item.unitPrice}`
+                  ),
+                }
+              : {}),
+            ...(updates.notes !== undefined ? { notes: updates.notes } : {}),
+            ...(updates.status ? { status: updates.status } : {}),
+          },
         });
-      } catch {}
+        if (auditError) console.error("Invoice edit was not logged:", auditError.message);
+      } catch (auditFailure) {
+        console.error("Invoice edit was not logged:", auditFailure);
+      }
 
       toast({
         title: "Invoice updated successfully!",
@@ -2332,12 +2380,39 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
       throw new Error("No valid payment lines");
     }
 
-    const invoice = get().invoices.find((inv) => inv.id === invoiceId);
-    const currentBalance = invoice
-      ? invoice.balanceDue ?? (invoice.paid ? 0 : invoice.total)
-      : undefined;
+    // The balance is read from the database, never from the screen. Only the
+    // 50 newest invoices live in the store, so an older invoice opened through
+    // search used to skip this check entirely, and its Pay button kept
+    // showing the old balance — one bed cover got paid three times.
+    const { data: live, error: liveError } = await supabase
+      .from("invoices")
+      .select("total, payments(id, amount, method, paid_by_name, paid_by_phone, created_at)")
+      .eq("id", invoiceId)
+      .single();
+    if (liveError || !live) {
+      toast({
+        title: "Could not check the balance",
+        description: "Nothing was recorded. Check the connection and try again.",
+        variant: "destructive",
+      });
+      throw new Error(liveError?.message || "Invoice not found");
+    }
+    const livePaid = ((live as any).payments || []).reduce(
+      (sum: number, p: any) => sum + (parseFloat(p.amount) || 0),
+      0
+    );
+    const liveTotal = parseFloat((live as any).total) || 0;
+    const currentBalance = Math.max(0, liveTotal - livePaid);
     const totalEntered = valid.reduce((sum, l) => sum + l.amount, 0);
-    if (currentBalance !== undefined && totalEntered > currentBalance + 1) {
+    if (currentBalance <= 0) {
+      toast({
+        title: "Already fully paid",
+        description: "This invoice has no balance left. Nothing was recorded.",
+        variant: "destructive",
+      });
+      throw new Error("Invoice already fully paid");
+    }
+    if (totalEntered > currentBalance + 1) {
       toast({
         title: "Amount exceeds balance due",
         description: `Only ${currentBalance.toLocaleString()} is still owed on this invoice.`,
@@ -2398,7 +2473,7 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
 
       try {
         await supabase.from("invoices").update({
-          paid: (currentBalance ?? totalEntered) - totalEntered <= 0,
+          paid: currentBalance - totalEntered <= 1,
           payment_method: valid.length > 1 ? "SPLIT" : lastMethod,
           updated_at: new Date().toISOString(),
         }).eq("id", invoiceId);
@@ -2421,6 +2496,24 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
             ? `${valid.length} payments totaling ${totalEntered.toLocaleString()} recorded`
             : `Payment of ${totalEntered.toLocaleString()} recorded`,
       });
+
+      const allPayments = [
+        ...((live as any).payments || []).map((p: any) => ({
+          id: p.id,
+          amount: parseFloat(p.amount),
+          method: p.method,
+          paidByName: p.paid_by_name || undefined,
+          paidByPhone: p.paid_by_phone || undefined,
+          createdAt: p.created_at,
+        })),
+        ...newPayments,
+      ];
+      const amountPaid = allPayments.reduce((sum, p) => sum + p.amount, 0);
+      return {
+        payments: allPayments,
+        amountPaid,
+        balanceDue: Math.max(0, liveTotal - amountPaid),
+      };
     } catch (error: any) {
       toast({
         title: "Error recording payment",

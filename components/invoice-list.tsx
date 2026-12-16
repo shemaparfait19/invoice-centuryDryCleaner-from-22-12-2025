@@ -114,6 +114,13 @@ export function InvoiceList({ onEdit }: InvoiceListProps) {
     );
   }, [invoices]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // An invoice found by search is not in the store, so a payment on it must
+  // update the search copy directly or the row keeps showing "unpaid".
+  const syncSearchResult = (updated: Invoice) =>
+    setSearchResults((prev) =>
+      prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
+    );
+
   const filteredInvoices = activeInvoices
     .filter((invoice) => {
       const matchesSearch =
@@ -549,7 +556,7 @@ export function InvoiceList({ onEdit }: InvoiceListProps) {
                 <div className="flex flex-wrap items-center gap-2">
                   <PaymentStatusBadge invoice={invoice} className="text-xs" />
                   <PaymentMethodLabel invoice={invoice} className="text-xs" />
-                  <RecordPaymentButton invoice={invoice} size="sm" />
+                  <RecordPaymentButton invoice={invoice} size="sm" onRecorded={syncSearchResult} />
                 </div>
 
                 <div className="pt-2 border-t space-y-2">
@@ -731,7 +738,7 @@ export function InvoiceList({ onEdit }: InvoiceListProps) {
                             <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                               <PaymentStatusBadge invoice={invoice} />
                               <PaymentMethodLabel invoice={invoice} />
-                              <RecordPaymentButton invoice={invoice} size="sm" />
+                              <RecordPaymentButton invoice={invoice} size="sm" onRecorded={syncSearchResult} />
                             </div>
                           </td>
                           <td className="p-4">
