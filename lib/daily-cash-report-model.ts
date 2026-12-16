@@ -591,7 +591,9 @@ export function buildReport(
     }
     rows.push({
       key: `extra-${sale.id}`,
-      items: canonicalItemName(shortItemName(sale.description)),
+      // Products keep their full name: the size in brackets ("Ijerekani",
+      // "Akabido 5L") is what tells two detergents apart on the report.
+      items: sale.description.trim(),
       qty: sale.quantity,
       cash: sale.amountPaidCash,
       momo: sale.amountPaidMomo,
@@ -635,7 +637,7 @@ export function buildReport(
     }
     rows.push({
       key: `pp-${payment.id}`,
-      items: canonicalItemName(shortItemName(payment.saleDescription)),
+      items: payment.saleDescription.trim(),
       // The pieces were counted on the day they were sold; this row is only
       // the money that arrived today.
       qty: 0,

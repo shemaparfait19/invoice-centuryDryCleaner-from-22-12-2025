@@ -33,7 +33,7 @@ type ClothesKey =
   | "coats"
   | "dresses"
   | "other";
-type ProductKey = "hangers" | "covers" | "containers" | "other_products";
+type ProductKey = string;
 
 interface Bucket {
   qty: number;
@@ -121,12 +121,29 @@ const CLOTHES_ROWS: { key: string; label: string }[] = [
   { key: "other", label: "Other Clothes" },
 ];
 
+// Hangers and covers are counted together; every other product prints on
+// its own line under its real name ("Multipurpose Liquid Detergent
+// (Ijerekani)"), never in a shared "Other Products" basket.
 const PRODUCT_ROWS: { key: ProductKey; label: string }[] = [
   { key: "hangers", label: "Hangers" },
   { key: "covers", label: "Covers" },
-  { key: "containers", label: "Containers" },
-  { key: "other_products", label: "Other Products" },
 ];
+
+function visibleProductRows(
+  buckets: Record<string, Bucket>,
+  labels: Record<string, string>
+): { key: string; label: string }[] {
+  const fixed = PRODUCT_ROWS.filter((row) => hasValue(buckets[row.key]));
+  const fixedKeys = new Set(PRODUCT_ROWS.map((row) => row.key));
+  const named = Object.keys(buckets)
+    .filter((key) => !fixedKeys.has(key) && hasValue(buckets[key]))
+    .map((key) => ({ key, label: labels[key] || key }))
+    .sort(
+      (a, b) =>
+        buckets[b.key].qty - buckets[a.key].qty || a.label.localeCompare(b.label)
+    );
+  return [...fixed, ...named];
+}
 
 const emptyBucket = (): Bucket => ({
   qty: 0,
@@ -225,14 +242,12 @@ function splitQuantity(total: number, index: number, count: number): number {
   return Math.max(share, 1);
 }
 
-function productGroup(name: string): ProductKey {
+function productGroup(name: string): { key: ProductKey; label: string } {
   const n = name.toLowerCase();
-  if (/hanger/.test(n)) return "hangers";
-  if (/cover/.test(n)) return "covers";
-  // A container is sold goods, never a garment: it gets its own line so it
-  // never lands in the clothes table or in "Other Clothes".
-  if (/container|jerry ?can|bucket/.test(n)) return "containers";
-  return "other_products";
+  if (/hanger/.test(n)) return { key: "hangers", label: "Hangers" };
+  if (/cover/.test(n)) return { key: "covers", label: "Covers" };
+  const label = name.trim().replace(/\s+/g, " ") || "Product";
+  return { key: `product:${label.toLowerCase()}`, label };
 }
 
 function formatReportDate(ymd: string): string {
@@ -311,27 +326,38 @@ export function DailyCashReport() {
     const emptyProducts = (): Record<string, Bucket> => ({
       hangers: emptyBucket(),
       covers: emptyBucket(),
-      containers: emptyBucket(),
-      other_products: emptyBucket(),
     });
 
-    const today = { ...emptyClothes(), products: emptyProducts() };
-    const past = { ...emptyClothes(), products: emptyProducts() };
+    const today = {
+      ...emptyClothes(),
+      products: emptyProducts(),
+      productLabels: {} as Record<string, string>,
+    };
+    const past = {
+      ...emptyClothes(),
+      products: emptyProducts(),
+      productLabels: {} as Record<string, string>,
+    };
 
     if (!model) {
       return {
         clothes: today.clothes,
         clothesLabels: today.labels,
         products: today.products,
+        productLabels: today.productLabels,
         pastClothes: past.clothes,
         pastClothesLabels: past.labels,
         pastProducts: past.products,
+        pastProductLabels: past.productLabels,
       };
     }
 
     const add = (side: typeof today, row: (typeof model.rows)[number]) => {
       if (row.category !== "dry_cleaning") {
-        const bucket = side.products[productGroup(row.items)];
+        const group = productGroup(row.items);
+        side.productLabels[group.key] = group.label;
+        const bucket = (side.products[group.key] =
+          side.products[group.key] || emptyBucket());
         bucket.qty += row.qty;
         bucket.cash += row.cash;
         bucket.momo += row.momo;
@@ -362,9 +388,11 @@ export function DailyCashReport() {
       clothes: today.clothes,
       clothesLabels: today.labels,
       products: today.products,
+      productLabels: today.productLabels,
       pastClothes: past.clothes,
       pastClothesLabels: past.labels,
       pastProducts: past.products,
+      pastProductLabels: past.productLabels,
     };
   }, [model]);
 
@@ -398,7 +426,7 @@ export function DailyCashReport() {
   );
   const visibleProducts = useMemo(
     () =>
-      PRODUCT_ROWS.filter((row) => hasValue(buckets.products[row.key])),
+      visibleProductRows(buckets.products, buckets.productLabels),
     [buckets]
   );
   const pastVisibleClothes = useMemo(
@@ -407,7 +435,7 @@ export function DailyCashReport() {
   );
   const pastVisibleProducts = useMemo(
     () =>
-      PRODUCT_ROWS.filter((row) => hasValue(buckets.pastProducts[row.key])),
+      visibleProductRows(buckets.pastProducts, buckets.pastProductLabels),
     [buckets]
   );
 
