@@ -68,6 +68,10 @@ export function ExpressCountdown({ start, end, size = 64, done, className = "" }
   const label = done ? "Done" : overdue ? formatLeft(left) : formatLeft(left);
   const sub = done ? "" : overdue ? "late" : "left";
   const big = size >= 56;
+  // Fit the label inside the ring with room to breathe: use ~60% of the
+  // inner width, shrink for longer labels ("1h 05m"), never above 12px.
+  const inner = size - stroke * 2;
+  const fontSize = Math.max(6, Math.min(12, inner * 0.3, (inner * 0.6) / (label.length * 0.6)));
 
   return (
     <div
@@ -79,7 +83,8 @@ export function ExpressCountdown({ start, end, size = 64, done, className = "" }
       }
       title={`Pickup ${end.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}`}
     >
-      <svg width={size} height={size} className="-rotate-90">
+      {/* Inline size: wins over parent rules like buttons' [&_svg]:size-4. */}
+      <svg width={size} height={size} className="-rotate-90" style={{ width: size, height: size }}>
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="currentColor" strokeWidth={stroke} className="text-muted/70" />
         <circle
           cx={size / 2}
@@ -95,7 +100,10 @@ export function ExpressCountdown({ start, end, size = 64, done, className = "" }
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center leading-none text-center">
-        <span className={`font-bold tabular-nums ${big ? "text-[13px]" : "text-[10px]"}`} style={overdue ? { color: "#c22f30" } : undefined}>
+        <span
+          className="font-semibold tabular-nums"
+          style={{ fontSize, letterSpacing: "-0.02em", ...(overdue ? { color: "#c22f30" } : {}) }}
+        >
           {label}
         </span>
         {big && sub && <span className="text-[9px] uppercase tracking-wide text-muted-foreground mt-0.5">{sub}</span>}

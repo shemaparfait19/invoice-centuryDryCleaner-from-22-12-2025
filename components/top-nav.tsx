@@ -41,6 +41,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useSupabaseStore } from "@/lib/supabase-store";
+import { ExpressNavChip } from "@/components/express-board";
 import { cn } from "@/lib/utils";
 
 export type AppView =
@@ -285,6 +286,8 @@ export function TopNav({ activeView, activePath, onSelectView, onNewInvoice }: T
               Offline
             </span>
           )}
+
+          <ExpressNavChip invoices={invoices} />
 
           {urgentPickups > 0 && (
             <Button asChild variant="outline" size="sm" className="h-9 gap-1.5">
