@@ -33,6 +33,7 @@ import { formatCurrency } from "@/lib/utils";
 import { useModalDismiss } from "@/hooks/use-modal-dismiss";
 import { RealTimeStatusIndicator } from "@/components/real-time-status-indicator";
 import { InvoiceDashboardCard } from "@/components/invoice-dashboard-card";
+import { ExpressBoard } from "@/components/express-board";
 import { InvoiceStatusManager } from "@/components/invoice-status-manager";
 import { InvoicePrint } from "@/components/invoice-print";
 import { InvoicePhotosWithItems } from "@/components/invoice-photos";
@@ -317,6 +318,8 @@ export default function HomePage() {
             )}
 
             <RealTimeStatusIndicator />
+
+            <ExpressBoard invoices={invoices} onView={setViewInvoice} />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
               <Card>
