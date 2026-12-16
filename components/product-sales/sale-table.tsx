@@ -253,7 +253,14 @@ export function SaleTable({
                 title="Open the receipt"
               >
                 {whenCell}
-                <td className={cell}>{sale.description}</td>
+                <td className={cell}>
+                  {sale.description}
+                  {sale.notes ? (
+                    <div className="mt-0.5 max-w-[16rem] truncate text-xs italic text-muted-foreground" title={sale.notes}>
+                      {sale.notes}
+                    </div>
+                  ) : null}
+                </td>
                 <td className={cell}>
                   {sale.clientName || (
                     <span className="text-muted-foreground">Walk-in</span>

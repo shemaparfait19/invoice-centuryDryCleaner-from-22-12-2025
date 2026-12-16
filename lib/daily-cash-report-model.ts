@@ -67,6 +67,8 @@ export interface ReportExtraSale {
   // on the daily report.
   clientId?: string | null;
   clientName?: string | null;
+  // Free-text note typed at the counter (scripts/add-extra-sale-notes.sql).
+  notes?: string | null;
   // Money handed over after the sale (filled in by the history list only).
   collected?: number;
 }

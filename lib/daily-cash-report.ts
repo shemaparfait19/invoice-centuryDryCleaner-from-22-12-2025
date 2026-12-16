@@ -488,6 +488,7 @@ export async function fetchExtraSaleHistory(
     account: (row.account as MoneyAccount | null) ?? null,
     clientId: row.client_id ?? null,
     clientName: row.client_name ?? null,
+    notes: row.notes ?? null,
     collected: round2(collected.get(row.id) || 0),
   }));
 }
@@ -516,6 +517,7 @@ export async function fetchExtraSalesForDay(
     account: (row.account as MoneyAccount | null) ?? null,
     clientId: row.client_id ?? null,
     clientName: row.client_name ?? null,
+    notes: row.notes ?? null,
   }));
 }
 
@@ -651,6 +653,7 @@ export async function addExtraSale(input: {
   // Omitted clientName means a walk-in customer.
   clientId?: string | null;
   clientName?: string | null;
+  notes?: string | null;
 }): Promise<void> {
   const row: Record<string, unknown> = {
     sold_at: input.soldAt,
@@ -665,6 +668,14 @@ export async function addExtraSale(input: {
   };
   if (input.clientId !== undefined) row.client_id = input.clientId;
   if (input.clientName !== undefined) row.client_name = input.clientName;
+  if (input.notes) row.notes = input.notes;
   const { error } = await supabase.from("extra_sales").insert(row);
-  if (error) throw new Error(error.message);
+  if (error) {
+    if (input.notes && /notes/i.test(error.message)) {
+      throw new Error(
+        "Notes can't be saved yet. Run scripts/add-extra-sale-notes.sql in Supabase, or clear the note."
+      );
+    }
+    throw new Error(error.message);
+  }
 }

@@ -46,6 +46,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import {
   ProductSaleReceipt,
   type ProductSaleReceiptData,
@@ -177,6 +178,32 @@ function Stat({
         {value}
       </p>
     </div>
+  );
+}
+
+// One numbered block of the "New sale" form.
+function FormStep({
+  n,
+  title,
+  hint,
+  children,
+}: {
+  n: number;
+  title: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="px-4 py-3.5">
+      <div className="mb-2 flex items-center gap-2">
+        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-primary-foreground">
+          {n}
+        </span>
+        <span className="text-sm font-semibold">{title}</span>
+        {hint && <span className="text-xs text-muted-foreground">({hint})</span>}
+      </div>
+      {children}
+    </section>
   );
 }
 
@@ -382,6 +409,7 @@ export function ProductSales() {
   const [splitMomo, setSplitMomo] = useState("");
   const [buyer, setBuyer] = useState<Buyer>("walkin");
   const [clientQuery, setClientQuery] = useState("");
+  const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const productInput = useRef<HTMLInputElement>(null);
 
@@ -455,6 +483,7 @@ export function ProductSales() {
     setSplitMomo("");
     setBuyer("walkin");
     setClientQuery("");
+    setNotes("");
   };
 
   const submitSale = async () => {
@@ -501,6 +530,7 @@ export function ProductSales() {
         totalPrice: amountValue,
         amountPaidCash: draftCash,
         amountPaidMomo: draftMomo,
+        notes: notes.trim() || null,
         ...(clientFieldsReady
           ? {
               clientId: chosenClient?.id ?? null,
@@ -794,161 +824,127 @@ export function ProductSales() {
 
         <div className="grid gap-6 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
           {/* --- sell --------------------------------------------------------- */}
-          <div className="h-fit rounded-lg border p-4 lg:sticky lg:top-4">
-            <p className="mb-3 text-base font-semibold">New sale</p>
+          <div className="h-fit overflow-hidden rounded-xl border bg-card shadow-sm lg:sticky lg:top-20">
+            <div className="flex items-center justify-between border-b bg-muted/40 px-4 py-3">
+              <p className="text-base font-semibold">New sale</p>
+              <span className="text-xs text-muted-foreground">
+                {isToday ? "Today" : dayLabel(selectedDate)}
+              </span>
+            </div>
 
-            <div className="space-y-4">
-              <div>
-                <Label htmlFor="product-search">Product</Label>
+            <div className="divide-y">
+              {/* 1. product ------------------------------------------------- */}
+              <FormStep n={1} title="Product">
                 <ProductPicker
                   value={product}
                   onPick={pickProduct}
                   inputRef={productInput}
                 />
-              </div>
-
-              {product && (
-                <div>
-                  <Label>Size</Label>
-                  <div className="flex flex-wrap gap-2">
-                    {sizes.map((s) => (
+                {product && (
+                  <div className="mt-3">
+                    <p className="mb-1.5 text-xs font-medium text-muted-foreground">Size</p>
+                    <div className="flex flex-wrap gap-2">
+                      {sizes.map((s) => (
+                        <Button
+                          key={s.label}
+                          type="button"
+                          size="sm"
+                          variant={size === s.label ? "default" : "outline"}
+                          onClick={() => pickSize(s.label)}
+                          className="h-auto flex-col items-start px-3 py-1.5"
+                        >
+                          <span>{s.label}</span>
+                          <span className="text-xs opacity-70">
+                            {s.price ? formatCurrency(s.price) : "no price"}
+                          </span>
+                        </Button>
+                      ))}
                       <Button
-                        key={s.label}
                         type="button"
                         size="sm"
-                        variant={size === s.label ? "default" : "outline"}
-                        onClick={() => pickSize(s.label)}
-                        className="h-auto flex-col items-start px-3 py-1.5"
+                        variant={size === null ? "secondary" : "ghost"}
+                        onClick={() => pickSize(null)}
                       >
-                        <span>{s.label}</span>
-                        <span className="text-xs opacity-70">
-                          {s.price ? formatCurrency(s.price) : "no price"}
-                        </span>
+                        No size
                       </Button>
-                    ))}
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={size === null ? "secondary" : "ghost"}
-                      onClick={() => pickSize(null)}
-                    >
-                      No size
-                    </Button>
+                    </div>
+                    {sizes.length === 0 && (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        No sizes for {product} yet —{" "}
+                        <Link href="/items" className="text-primary underline">
+                          add them in the item list
+                        </Link>
+                        .
+                      </p>
+                    )}
                   </div>
-                  {sizes.length === 0 && (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      No sizes for {product} yet —{" "}
-                      <Link href="/items" className="text-primary underline">
-                        add them in the item list
-                      </Link>
-                      .
-                    </p>
-                  )}
-                </div>
-              )}
+                )}
+              </FormStep>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <Label>Quantity</Label>
-                  <div className="flex items-center gap-1">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      onClick={() => changeQuantity(Number(quantity) - 1)}
-                      disabled={Number(quantity) <= 1}
-                      title="One less"
-                    >
-                      <Minus className="h-4 w-4" />
-                    </Button>
-                    <Input
-                      value={quantity}
-                      inputMode="numeric"
-                      onChange={(event) => {
-                        const raw = event.target.value.replace(/[^0-9]/g, "");
-                        setQuantity(raw);
-                        if (raw && autoAmount && sizePrice) {
-                          setAmount(String(sizePrice * Number(raw)));
-                        }
-                      }}
-                      className="w-14 text-center"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      onClick={() => changeQuantity(Number(quantity) + 1)}
-                      title="One more"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </Button>
-                  </div>
-                </div>
-                <div>
-                  <Label htmlFor="product-amount">Amount to pay</Label>
-                  <CurrencyInput
-                    id="product-amount"
-                    value={amount}
-                    onChange={(value) => {
-                      setAmount(value);
-                      setAutoAmount(false);
-                    }}
-                    placeholder="0"
-                  />
-                  {autoAmount && sizePrice ? (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {quantity || 1} × {formatCurrency(sizePrice)}
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-
-              <div>
-                <Label>How are they paying?</Label>
-                <div className="grid grid-cols-2 gap-2">
-                  {(Object.keys(PAY_LABELS) as PayMode[]).map((mode) => (
-                    <Button
-                      key={mode}
-                      type="button"
-                      size="sm"
-                      variant={payMode === mode ? "default" : "outline"}
-                      onClick={() => {
-                        setPayMode(mode);
-                        if (mode === "credit" && buyer === "walkin") {
-                          setBuyer("client");
-                        }
-                      }}
-                    >
-                      {PAY_LABELS[mode]}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-
-              {payMode === "split" && (
+              {/* 2. quantity & amount ---------------------------------------- */}
+              <FormStep n={2} title="Quantity & amount">
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <Label htmlFor="split-cash">Cash part</Label>
-                    <CurrencyInput
-                      id="split-cash"
-                      value={splitCash}
-                      onChange={setSplitCash}
-                    />
+                    <Label className="text-xs text-muted-foreground">Quantity</Label>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        onClick={() => changeQuantity(Number(quantity) - 1)}
+                        disabled={Number(quantity) <= 1}
+                        title="One less"
+                      >
+                        <Minus className="h-4 w-4" />
+                      </Button>
+                      <Input
+                        value={quantity}
+                        inputMode="numeric"
+                        onChange={(event) => {
+                          const raw = event.target.value.replace(/[^0-9]/g, "");
+                          setQuantity(raw);
+                          if (raw && autoAmount && sizePrice) {
+                            setAmount(String(sizePrice * Number(raw)));
+                          }
+                        }}
+                        className="w-14 text-center"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        onClick={() => changeQuantity(Number(quantity) + 1)}
+                        title="One more"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </Button>
+                    </div>
                   </div>
                   <div>
-                    <Label htmlFor="split-momo">MoMo part</Label>
+                    <Label htmlFor="product-amount" className="text-xs text-muted-foreground">
+                      Amount to pay
+                    </Label>
                     <CurrencyInput
-                      id="split-momo"
-                      value={splitMomo}
-                      onChange={setSplitMomo}
+                      id="product-amount"
+                      value={amount}
+                      onChange={(value) => {
+                        setAmount(value);
+                        setAutoAmount(false);
+                      }}
+                      placeholder="0"
                     />
+                    {autoAmount && sizePrice ? (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {quantity || 1} × {formatCurrency(sizePrice)}
+                      </p>
+                    ) : null}
                   </div>
                 </div>
-              )}
+              </FormStep>
 
-              <div>
-                <Label>Client</Label>
-                <div className="flex flex-wrap gap-2">
+              {/* 3. client -------------------------------------------------- */}
+              <FormStep n={3} title="Client">
+                <div className="grid grid-cols-2 gap-2">
                   <Button
                     type="button"
                     size="sm"
@@ -1006,7 +1002,7 @@ export function ProductSales() {
                   </p>
                 )}
                 {buyerDebt && (
-                  <p className="mt-1 rounded bg-red-50 px-2 py-1 text-xs text-red-700">
+                  <p className="mt-2 rounded bg-red-50 px-2 py-1 text-xs text-red-700">
                     {buyerDebt.name} already owes{" "}
                     <strong>{formatCurrency(buyerDebt.owed)}</strong> on{" "}
                     {buyerDebt.sales.length} sale(s).
@@ -1018,37 +1014,94 @@ export function ProductSales() {
                     scripts/add-extra-sale-client.sql in Supabase.
                   </p>
                 )}
-              </div>
+              </FormStep>
 
-              <div className="rounded-md bg-muted/50 p-3 text-sm">
-                <div className="flex justify-between">
-                  <span>{description || "No product picked"}</span>
-                  <span className="font-semibold tabular-nums">
+              {/* 4. payment ------------------------------------------------- */}
+              <FormStep n={4} title="Payment">
+                <div className="grid grid-cols-2 gap-2">
+                  {(Object.keys(PAY_LABELS) as PayMode[]).map((mode) => (
+                    <Button
+                      key={mode}
+                      type="button"
+                      size="sm"
+                      variant={payMode === mode ? "default" : "outline"}
+                      onClick={() => {
+                        setPayMode(mode);
+                        if (mode === "credit" && buyer === "walkin") {
+                          setBuyer("client");
+                        }
+                      }}
+                    >
+                      {PAY_LABELS[mode]}
+                    </Button>
+                  ))}
+                </div>
+                {payMode === "split" && (
+                  <div className="mt-3 grid grid-cols-2 gap-3">
+                    <div>
+                      <Label htmlFor="split-cash" className="text-xs text-muted-foreground">
+                        Cash part
+                      </Label>
+                      <CurrencyInput id="split-cash" value={splitCash} onChange={setSplitCash} />
+                    </div>
+                    <div>
+                      <Label htmlFor="split-momo" className="text-xs text-muted-foreground">
+                        MoMo part
+                      </Label>
+                      <CurrencyInput id="split-momo" value={splitMomo} onChange={setSplitMomo} />
+                    </div>
+                  </div>
+                )}
+              </FormStep>
+
+              {/* 5. notes --------------------------------------------------- */}
+              <FormStep n={5} title="Notes" hint="optional">
+                <Textarea
+                  value={notes}
+                  onChange={(event) => setNotes(event.target.value)}
+                  placeholder="e.g. will pay on Friday, colour blue, delivered to office…"
+                  rows={2}
+                  maxLength={500}
+                  className="resize-none"
+                />
+              </FormStep>
+            </div>
+
+            {/* summary + save ----------------------------------------------- */}
+            <div className="space-y-3 border-t bg-muted/40 p-4">
+              <div className="text-sm">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="truncate font-medium">
+                    {description ? (
+                      <>
+                        {Math.max(1, Number(quantity) || 1)} × {description}
+                      </>
+                    ) : (
+                      <span className="text-muted-foreground">No product picked</span>
+                    )}
+                  </span>
+                  <span className="text-lg font-bold tabular-nums">
                     {formatCurrency(amountValue)}
                   </span>
                 </div>
-                {payMode === "credit" ? (
-                  <p className="mt-1 text-red-600">
-                    All {formatCurrency(amountValue)} goes on credit.
-                  </p>
-                ) : (
-                  <p className="mt-1 text-muted-foreground">
-                    Paying now {formatCurrency(draftCash + draftMomo)}
-                    {draftBalance > 0 && (
-                      <span className="font-semibold text-red-600">
-                        {" "}
-                        · owing {formatCurrency(draftBalance)}
-                      </span>
-                    )}
-                  </p>
-                )}
+                <p className="mt-0.5 text-xs">
+                  {buyer === "client" && buyerName ? `${buyerName} · ` : "Walk-in · "}
+                  {payMode === "credit" ? (
+                    <span className="font-semibold text-red-600">all on credit</span>
+                  ) : (
+                    <span className="text-muted-foreground">
+                      paying now {formatCurrency(draftCash + draftMomo)}
+                      {draftBalance > 0 && (
+                        <span className="font-semibold text-red-600">
+                          {" "}
+                          · owing {formatCurrency(draftBalance)}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </p>
               </div>
-
-              <Button
-                onClick={submitSale}
-                disabled={saving}
-                className="h-11 w-full text-base"
-              >
+              <Button onClick={submitSale} disabled={saving} className="h-11 w-full text-base">
                 <Plus className="mr-2 h-4 w-4" />
                 {saving ? "Saving..." : "Save sale"}
               </Button>
