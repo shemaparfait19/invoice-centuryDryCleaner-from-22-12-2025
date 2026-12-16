@@ -122,9 +122,18 @@ export default function PickupSchedulePage() {
   }, [initializeDatabase]);
 
   // Keep urgency colors current without a full page reload.
+  const [printedAt, setPrintedAt] = useState("");
   useEffect(() => {
+    // Client-only, so server and browser locales can't disagree during hydration.
+    const stamp = () =>
+      setPrintedAt(new Date().toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
+    stamp();
+    window.addEventListener("beforeprint", stamp);
     const timer = setInterval(() => setNow(new Date()), 60000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("beforeprint", stamp);
+    };
   }, []);
 
   const todayKey = dayKey(now);
@@ -276,32 +285,40 @@ export default function PickupSchedulePage() {
           </div>
         </div>
 
-        {/* Filters */}
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
+        {/* Filters: one row of day choices, one row of search */}
+        <div className="space-y-2">
+          <div className="-mx-4 flex items-center gap-1.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
             {chips.map(({ id, badge }) => (
-              <Button
+              <button
                 key={id}
-                size="sm"
-                variant={range === id ? "default" : "outline"}
+                type="button"
                 onClick={() => setRange(id)}
-                className="rounded-full"
+                aria-pressed={range === id}
+                className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium transition-colors ${
+                  range === id
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "bg-background hover:bg-accent"
+                }`}
               >
                 {RANGE_LABELS[id]}
                 {!!badge && (
                   <span
-                    className={`ml-1.5 rounded-full px-1.5 text-xs tabular-nums ${
-                      id === "overdue" ? "bg-red-600 text-white" : range === id ? "bg-background/20" : "bg-muted"
+                    className={`min-w-[1.25rem] rounded-full px-1.5 text-center text-xs tabular-nums ${
+                      id === "overdue"
+                        ? "bg-red-600 text-white"
+                        : range === id
+                        ? "bg-white/25"
+                        : "bg-muted"
                     }`}
                   >
                     {badge}
                   </span>
                 )}
-              </Button>
+              </button>
             ))}
             <label
-              className={`flex items-center gap-1.5 rounded-full border px-3 h-9 text-sm cursor-pointer ${
-                range === "date" ? "border-primary ring-1 ring-primary" : ""
+              className={`inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-sm ${
+                range === "date" ? "border-primary ring-1 ring-primary" : "bg-background"
               }`}
             >
               <CalendarDays className="h-4 w-4 text-muted-foreground" />
@@ -313,48 +330,50 @@ export default function PickupSchedulePage() {
                   setRange("date");
                 }}
                 onFocus={() => setRange("date")}
-                className="bg-transparent outline-none text-sm"
+                className="bg-transparent text-sm outline-none"
                 aria-label="Pick a pickup date"
               />
             </label>
           </div>
-          <div className="flex items-center gap-2">
-            <div className="relative w-full lg:w-64">
+          <div className="flex items-center gap-3">
+            <div className="relative flex-1 sm:max-w-sm">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search name, phone, invoice"
-                className="pl-8 h-9"
+                placeholder="Search name, phone or invoice"
+                className="h-9 pl-8"
               />
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-9 whitespace-nowrap"
-              onClick={() => setShowCompleted((v) => !v)}
-            >
-              {showCompleted ? "Hide" : "Show"} picked up
-            </Button>
+            <label className="flex shrink-0 cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={showCompleted}
+                onChange={(e) => setShowCompleted(e.target.checked)}
+                className="h-4 w-4 accent-primary"
+              />
+              Show picked up
+            </label>
           </div>
         </div>
 
-        {/* Summary */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {[
-            { label: "Clients", value: totals.clients },
-            { label: "Orders", value: totals.orders },
-            { label: "Garments", value: totals.items },
-            { label: "Balance to collect", value: formatCurrency(totals.toCollect) },
-          ].map((s) => (
-            <Card key={s.label}>
-              <CardContent className="p-3">
-                <div className="text-xs text-muted-foreground">{s.label}</div>
-                <div className="text-lg font-bold tabular-nums">{s.value}</div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
+        {/* Summary: one quiet line instead of four cards */}
+        {rows.length > 0 && (
+          <p className="text-sm text-muted-foreground">
+            <span className="font-semibold text-foreground tabular-nums">{totals.orders}</span> order
+            {totals.orders === 1 ? "" : "s"} for{" "}
+            <span className="font-semibold text-foreground tabular-nums">{totals.clients}</span> client
+            {totals.clients === 1 ? "" : "s"} ·{" "}
+            <span className="font-semibold text-foreground tabular-nums">{totals.items}</span> garments
+            {totals.toCollect > 0 && (
+              <>
+                {" · "}
+                <span className="font-semibold text-red-600 tabular-nums">{formatCurrency(totals.toCollect)}</span> to
+                collect
+              </>
+            )}
+          </p>
+        )}
 
         {/* Grouped list */}
         {groups.length === 0 ? (
@@ -368,8 +387,14 @@ export default function PickupSchedulePage() {
           <div className="space-y-6">
             {groups.map((g) => (
               <section key={g.key} className="space-y-2">
-                <div className="flex items-baseline justify-between gap-2 border-b pb-1.5">
-                  <h2 className={`font-semibold ${g.key === "overdue" ? "text-red-600" : ""}`}>{g.title}</h2>
+                <div className="flex items-baseline justify-between gap-2">
+                  <h2
+                    className={`text-sm font-semibold uppercase tracking-wide ${
+                      g.key === "overdue" ? "text-red-600" : "text-muted-foreground"
+                    }`}
+                  >
+                    {g.title}
+                  </h2>
                   <span className="text-xs text-muted-foreground tabular-nums">
                     {g.rows.length} pickup{g.rows.length === 1 ? "" : "s"}
                     {g.toCollect > 0 && ` · ${formatCurrency(g.toCollect)} to collect`}
@@ -382,85 +407,84 @@ export default function PickupSchedulePage() {
                       const meta = URGENCY_META[urgency];
                       const balance = balanceOf(invoice);
                       const done = urgency === "completed";
+                      const showStatus = urgency === "overdue" || urgency === "due-soon" || done;
                       return (
                         <li
                           key={invoice.id}
-                          className={`grid grid-cols-[4.5rem_1fr] sm:grid-cols-[5.5rem_1fr_auto] gap-x-4 gap-y-2 p-3 sm:p-4 ${
+                          className={`flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:gap-4 sm:p-4 ${
                             done ? "opacity-60" : ""
-                          }`}
+                          } ${urgency === "overdue" ? "border-l-4 border-l-red-500" : ""}`}
                         >
-                          {/* Time */}
-                          <div className="flex flex-col items-start">
-                            <span className="text-lg font-bold tabular-nums leading-tight">
-                              {formatTime(invoice.pickupTime)}
-                            </span>
-                            {g.key === "overdue" && (
-                              <span className="text-xs text-muted-foreground">
-                                {pickupAt.toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+                          <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
+                            {/* When: ring for express, plain time otherwise */}
+                            <div className="flex w-16 shrink-0 flex-col items-center text-center">
+                              {invoice.isExpress ? (
+                                <>
+                                  <ExpressCountdown start={invoice.createdAt} end={pickupAt} size={52} done={done} />
+                                  <span className="mt-1 text-[10px] font-bold uppercase tracking-wide text-amber-600">
+                                    Express
+                                  </span>
+                                </>
+                              ) : null}
+                              <span
+                                className={`font-bold tabular-nums leading-tight ${
+                                  invoice.isExpress ? "text-xs text-muted-foreground" : "text-base"
+                                }`}
+                              >
+                                {formatTime(invoice.pickupTime)}
                               </span>
-                            )}
-                            {invoice.isExpress && (
-                              <div className="mt-1">
-                                <ExpressCountdown start={invoice.createdAt} end={pickupAt} size={44} done={done} />
-                              </div>
-                            )}
-                          </div>
+                              {g.key === "overdue" && (
+                                <span className="text-[11px] text-muted-foreground">
+                                  {pickupAt.toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+                                </span>
+                              )}
+                            </div>
 
-                          {/* Who & what */}
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className={`h-2 w-2 rounded-full ${meta.dot}`} aria-hidden />
-                              <span className="font-semibold">{invoice.client.name}</span>
-                              {urgency !== "upcoming" && urgency !== "today" && (
-                                <Badge className={meta.badge}>{meta.label}</Badge>
-                              )}
-                              {invoice.isExpress && (
-                                <Badge className="bg-amber-500 hover:bg-amber-500 text-white border-transparent">
-                                  EXPRESS
-                                </Badge>
-                              )}
+                            {/* Who & what */}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="truncate font-semibold">{invoice.client.name}</span>
+                                {showStatus && <Badge className={meta.badge}>{meta.label}</Badge>}
+                              </div>
+                              <p className="truncate text-sm">
+                                <span className="font-medium">{itemCount(invoice)} pcs</span>
+                                <span className="text-muted-foreground"> · {itemSummary(invoice)}</span>
+                              </p>
+                              <p className="truncate text-xs text-muted-foreground tabular-nums">
+                                {invoice.client.phone} · {invoice.id}
+                              </p>
                             </div>
-                            <div className="text-sm text-muted-foreground flex flex-wrap gap-x-3">
-                              <a href={`tel:${invoice.client.phone}`} className="hover:underline tabular-nums">
-                                {invoice.client.phone}
-                              </a>
-                              <span className="font-mono text-xs self-center">{invoice.id}</span>
-                            </div>
-                            <p className="text-sm line-clamp-2">
-                              <span className="font-medium">{itemCount(invoice)} pcs</span>
-                              {" · "}
-                              <span className="text-muted-foreground">{itemSummary(invoice)}</span>
-                            </p>
                           </div>
 
                           {/* Money & actions */}
-                          <div className="col-span-2 sm:col-span-1 flex sm:flex-col items-center sm:items-end justify-between gap-2">
-                            <div className="sm:text-right">
+                          <div className="flex items-center justify-between gap-2 border-t border-dashed pt-2 sm:justify-end sm:gap-3 sm:border-0 sm:pt-0">
+                            <div className="text-right">
                               {balance > 0 ? (
                                 <>
                                   <div className="font-bold tabular-nums text-red-600">{formatCurrency(balance)}</div>
-                                  <div className="text-xs text-muted-foreground">to pay of {formatCurrency(invoice.total)}</div>
+                                  <div className="text-[11px] text-muted-foreground">to collect</div>
                                 </>
                               ) : (
                                 <>
                                   <div className="font-bold tabular-nums">{formatCurrency(invoice.total)}</div>
-                                  <div className="text-xs text-green-600 font-medium">Paid</div>
+                                  <div className="text-[11px] font-medium text-green-600">Paid</div>
                                 </>
                               )}
                             </div>
-                            <div className="flex gap-1.5">
-                              <Button size="sm" variant="outline" asChild aria-label="Call client">
-                                <a href={`tel:${invoice.client.phone}`}>
-                                  <Phone className="h-3.5 w-3.5" />
+                            <div className="flex items-center gap-1">
+                              <Button size="icon" variant="ghost" className="h-9 w-9" asChild>
+                                <a href={`tel:${invoice.client.phone}`} aria-label={`Call ${invoice.client.name}`}>
+                                  <Phone className="h-4 w-4" />
                                 </a>
                               </Button>
-                              <Button size="sm" variant="outline" asChild aria-label="WhatsApp client">
+                              <Button size="icon" variant="ghost" className="h-9 w-9" asChild>
                                 <a
                                   href={`https://wa.me/${whatsappNumber(invoice.client.phone)}`}
                                   target="_blank"
                                   rel="noreferrer"
+                                  aria-label={`WhatsApp ${invoice.client.name}`}
                                 >
-                                  <MessageCircle className="h-3.5 w-3.5" />
+                                  <MessageCircle className="h-4 w-4" />
                                 </a>
                               </Button>
                               {!done && (
@@ -468,9 +492,9 @@ export default function PickupSchedulePage() {
                                   size="sm"
                                   onClick={() => handleMarkPickedUp(invoice.id)}
                                   disabled={updatingId === invoice.id}
-                                  className="bg-green-600 hover:bg-green-700"
+                                  className="ml-1 bg-green-600 hover:bg-green-700"
                                 >
-                                  <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
+                                  <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
                                   Picked up
                                 </Button>
                               )}
@@ -495,7 +519,7 @@ export default function PickupSchedulePage() {
             <div style={{ fontSize: 13, fontWeight: 700 }}>Pickup list · {rangeTitle}</div>
           </div>
           <div style={{ textAlign: "right", fontSize: 10 }}>
-            Printed {now.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+            {printedAt ? `Printed ${printedAt}` : null}
             <br />
             {totals.orders} orders · {totals.items} garments · {formatCurrency(totals.toCollect)} to collect
           </div>
