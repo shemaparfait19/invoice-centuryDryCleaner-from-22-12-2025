@@ -615,6 +615,13 @@ export function DailyCashReport() {
   }, [groupBy, pastVisibleProducts, buckets]);
 
   // Footer sums follow whatever is printed, so the table always adds up.
+  // Shrinks page 1 when many rows would push the signatures onto a 3rd sheet.
+  const page1Zoom = useMemo(() => {
+    const rowH = groupBy === "invoice" ? 24 : 15;
+    const height = 420 + (clothesLines.length + productLines.length) * rowH;
+    return Math.max(0.55, Math.min(1, 1000 / height));
+  }, [clothesLines, productLines, groupBy]);
+
   const clothesLinesTotal = useMemo(
     () => sumLines(clothesLines),
     [clothesLines]
@@ -707,6 +714,7 @@ export function DailyCashReport() {
           </p>
         ) : (
           <>
+            <div className="print-page1" style={{ ["--p1-zoom" as string]: page1Zoom }}>
             <h3 className="mb-1 font-bold">1. ITEMS RECEIVED (CLOTHES IN)</h3>
             <table className="w-full text-sm">
               <thead>
@@ -964,6 +972,8 @@ export function DailyCashReport() {
                   <p className="mt-4 border-t border-black pt-1">&nbsp;</p>
                 </div>
               </div>
+            </div>
+
             </div>
 
             {/* PAGE 2 — invoices made on an earlier day that were paid today.

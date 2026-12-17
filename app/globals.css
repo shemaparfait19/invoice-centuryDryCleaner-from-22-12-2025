@@ -141,6 +141,10 @@
     margin: 1px 0 0;
   }
 
+  .print-page1 {
+    zoom: var(--p1-zoom, 1);
+  }
+
   .print-page-break {
     break-before: page;
     page-break-before: always;
