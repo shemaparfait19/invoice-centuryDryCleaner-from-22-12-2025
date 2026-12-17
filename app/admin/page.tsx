@@ -113,6 +113,16 @@ export default function AdminGate() {
             </CardHeader>
           </Card>
         </Link>
+        <Link href="/admin/backup">
+          <Card className="hover:bg-accent cursor-pointer">
+            <CardHeader>
+              <CardTitle>Backup</CardTitle>
+              <CardDescription>
+                Download a backup file, or restore from one.
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        </Link>
       </div>
     </div>
   );

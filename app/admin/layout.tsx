@@ -20,7 +20,7 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
-import { BarChart3, ListOrdered, Shield, Users } from "lucide-react";
+import { BarChart3, DatabaseBackup, ListOrdered, Shield, Users } from "lucide-react";
 
 // Note: metadata cannot be exported from a client component. If needed,
 // define it from a server layout above this or in app/admin/metadata.ts.
@@ -110,6 +110,19 @@ export default function AdminLayout({
                   <SidebarMenuButton asChild>
                     <a>
                       <Users className="mr-2" /> Users
+                    </a>
+                  </SidebarMenuButton>
+                </Link>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <Link
+                  href={granted ? "/admin/backup" : "/admin"}
+                  passHref
+                  legacyBehavior
+                >
+                  <SidebarMenuButton asChild>
+                    <a>
+                      <DatabaseBackup className="mr-2" /> Backup
                     </a>
                   </SidebarMenuButton>
                 </Link>
