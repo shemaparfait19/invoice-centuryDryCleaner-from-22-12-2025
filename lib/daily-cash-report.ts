@@ -315,7 +315,15 @@ export async function fetchDailyCashReport(
     );
   }
 
-  return { invoices, dayPayments, extraSales, withdrawals, opening, issues };
+  return {
+    invoices,
+    dayPayments,
+    extraSales,
+    productPayments,
+    withdrawals,
+    opening,
+    issues,
+  };
 }
 
 export async function saveOpeningBalances(
