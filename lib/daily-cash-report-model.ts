@@ -89,6 +89,8 @@ export interface ReportProductPayment {
   saleDescription: string;
   saleQuantity: number;
   saleTotalPrice: number;
+  // Who bought it. null means a walk-in customer.
+  clientName?: string | null;
 }
 
 export interface ReportWithdrawal {
@@ -330,6 +332,9 @@ export interface SaleRow {
   // offer a delete for it. Invoice item rows never carry this.
   sourceId?: string;
   deletable?: boolean;
+  // Money collected for a product sold on credit. Never merged, so the "by
+  // invoice" view can print each collection on its own line.
+  productPayment?: boolean;
   // Who bought it (manual product sales), for the "by invoice" view.
   client?: string | null;
 }
@@ -632,7 +637,8 @@ export function buildReport(
 
   // Product money handed over today for a product sold on credit. When the
   // sale was made on an earlier day it belongs on page 2 with the old
-  // invoices; when it was sold and paid today it is simply today's money.
+  // invoices; when it was sold and paid today it settles that sale's own row,
+  // so the sale stops showing as debt and is not billed twice.
   for (const payment of data.productPayments || []) {
     const soldOn = Date.parse(payment.saleSoldAt);
     if (Number.isNaN(soldOn)) continue;
@@ -644,8 +650,23 @@ export function buildReport(
     if (isCash || isMomo) {
       addToAccount(payment.method, payment.account, category, payment.amount);
     }
+    const saleRow = sameDay
+      ? rows.find((row) => row.sourceId === payment.extraSaleId)
+      : undefined;
+    if (saleRow) {
+      if (isCash) saleRow.cash = round2(saleRow.cash + payment.amount);
+      else if (isMomo) saleRow.momo = round2(saleRow.momo + payment.amount);
+      else saleRow.other = round2(saleRow.other + payment.amount);
+      saleRow.debt = Math.max(
+        0,
+        round2(saleRow.total - (saleRow.cash + saleRow.momo + saleRow.other))
+      );
+      continue;
+    }
     rows.push({
       key: `pp-${payment.id}`,
+      productPayment: true,
+      client: payment.clientName ?? null,
       items: payment.saleDescription.trim(),
       // The pieces were counted on the day they were sold; this row is only
       // the money that arrived today.
@@ -788,7 +809,7 @@ export function buildReport(
   const mergedRows: SaleRow[] = [];
   const mergedByItem = new Map<string, SaleRow>();
   for (const row of rows) {
-    if (row.deletable || row.sourceId) {
+    if (row.deletable || row.sourceId || row.productPayment) {
       mergedRows.push(row);
       continue;
     }

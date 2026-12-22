@@ -553,7 +553,10 @@ export function DailyCashReport() {
     // Products sold on their own (recorded on the /products route) keep their own
     // line so each one can still be deleted, and a detergent invoice stays one
     // line as well.
-    const manual = model ? model.rows.filter((row) => row.sourceId) : [];
+    const manual = model ? model.rows.filter(
+          (row) => row.sourceId || (row.productPayment && !row.oldDebt)
+        )
+      : [];
     return [
       ...manual.map((row) => ({
         key: row.key,
@@ -606,13 +609,28 @@ export function DailyCashReport() {
   }, [groupBy, pastVisibleClothes, buckets, pastInvoiceRows]);
 
   const pastProductLines = useMemo<GroupedLine[]>(() => {
-    if (groupBy === "invoice") return [];
+    if (groupBy === "invoice") {
+      // Product-only invoices are already listed with the earlier invoices
+      // above; these are the credit sales from the products page.
+      return (model ? model.rows : [])
+        .filter((row) => row.productPayment && row.oldDebt)
+        .map((row) => ({
+          key: row.key,
+          label: row.items,
+          client: row.client ?? null,
+          qty: row.qty,
+          cash: row.cash,
+          momo: row.momo,
+          debt: row.debt,
+          total: row.total,
+        }));
+    }
     return pastVisibleProducts.map((row) => ({
       key: row.key,
       label: row.label,
       ...buckets.pastProducts[row.key],
     }));
-  }, [groupBy, pastVisibleProducts, buckets]);
+  }, [groupBy, pastVisibleProducts, buckets, model]);
 
   // Footer sums follow whatever is printed, so the table always adds up.
   // Shrinks page 1 when many rows would push the signatures onto a 3rd sheet.
@@ -1075,6 +1093,9 @@ export function DailyCashReport() {
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="bg-muted print:bg-transparent">
+                        {groupBy === "invoice" && (
+                          <th className={`${cell} text-left`}>Client</th>
+                        )}
                         <th className={`${cell} text-left`}>Products</th>
                         <th className={`${cell} text-right`}>Quantity</th>
                         <th className={`${cell} text-right`}>Cash</th>
@@ -1087,7 +1108,7 @@ export function DailyCashReport() {
                         <tr>
                           <td
                             className={`${cell} text-muted-foreground`}
-                            colSpan={5}
+                            colSpan={groupBy === "invoice" ? 6 : 5}
                           >
                             No products from earlier invoices were paid today.
                           </td>
@@ -1095,6 +1116,11 @@ export function DailyCashReport() {
                       )}
                       {pastProductLines.map((line) => (
                         <tr key={line.key}>
+                          {groupBy === "invoice" && (
+                            <td className={`${cell} text-xs leading-snug font-medium`}>
+                              {line.client || "—"}
+                            </td>
+                          )}
                           <td className={cell}>{line.label}</td>
                           <td className={`${cell} text-right`}>
                             {line.qty || ""}
@@ -1113,7 +1139,9 @@ export function DailyCashReport() {
                     </tbody>
                     <tfoot>
                       <tr className="font-bold">
-                        <td className={cell}>TOTAL</td>
+                        <td className={cell} colSpan={groupBy === "invoice" ? 2 : 1}>
+                          TOTAL
+                        </td>
                         <td className={`${cell} text-right`}>
                           {pastProductLinesTotal.qty}
                         </td>

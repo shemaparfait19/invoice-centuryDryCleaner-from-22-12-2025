@@ -242,7 +242,7 @@ export async function fetchDailyCashReport(
     const { data, error } = await supabase
       .from("extra_sale_payments")
       .select(
-        "id, extra_sale_id, amount, method, account, paid_at, sale:extra_sales!inner(id, sold_at, category, description, quantity, total_price)"
+        "id, extra_sale_id, amount, method, account, paid_at, sale:extra_sales!inner(*)"
       )
       .gte("paid_at", fromIso)
       .lte("paid_at", toIso)
@@ -260,11 +260,16 @@ export async function fetchDailyCashReport(
       saleDescription: row.sale?.description || "",
       saleQuantity: Number(row.sale?.quantity || 0),
       saleTotalPrice: Number(row.sale?.total_price || 0),
+      clientName: String(row.sale?.client_name || "").trim() || null,
     }));
   } catch (error: any) {
     if (String(error?.message || "").includes("extra_sale_payments")) {
       issues.push(
         "Product payments table not found — run scripts/add-extra-sale-payments.sql to collect products sold on credit."
+      );
+    } else {
+      issues.push(
+        `Could not load product payments: ${error?.message || "unknown error"}`
       );
     }
   }
