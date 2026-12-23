@@ -271,7 +271,7 @@ function MultiSelect({
         <Button
           variant="outline"
           size="sm"
-          className={cn("h-9 justify-between gap-2", value.length && "border-primary/50 bg-primary/5 text-primary")}
+          className={cn("h-9 justify-between gap-2", value.length ? "border-orange-500 bg-orange-500 text-white hover:bg-orange-600 hover:text-white" : "bg-white")}
         >
           <span className="truncate">
             {label}
@@ -676,10 +676,10 @@ export function ProductReport() {
       <Card>
         <CardContent className="space-y-4 p-4">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="space-y-1.5">
-              <Label>Period</Label>
+            <div className="space-y-1.5 rounded-lg border border-teal-200 bg-teal-50 p-2.5">
+              <Label className="font-semibold text-teal-800">Period</Label>
               <Select value={config.period} onValueChange={(v) => set("period", v as Period)}>
-                <SelectTrigger>
+                <SelectTrigger className="bg-white">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -692,26 +692,26 @@ export function ProductReport() {
               </Select>
             </div>
             {config.period === "custom" ? (
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2 rounded-lg border border-teal-200 bg-teal-50 p-2.5">
                 <div className="space-y-1.5">
-                  <Label htmlFor="rep-from">From</Label>
-                  <Input id="rep-from" type="date" value={config.from} onChange={(e) => set("from", e.target.value)} />
+                  <Label htmlFor="rep-from" className="font-semibold text-teal-800">From</Label>
+                  <Input id="rep-from" className="bg-white" type="date" value={config.from} onChange={(e) => set("from", e.target.value)} />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="rep-to">To</Label>
-                  <Input id="rep-to" type="date" value={config.to} onChange={(e) => set("to", e.target.value)} />
+                  <Label htmlFor="rep-to" className="font-semibold text-teal-800">To</Label>
+                  <Input id="rep-to" className="bg-white" type="date" value={config.to} onChange={(e) => set("to", e.target.value)} />
                 </div>
               </div>
             ) : (
-              <div className="space-y-1.5">
-                <Label>Dates</Label>
-                <p className="flex h-10 items-center rounded-md border bg-muted/40 px-3 text-sm">{periodText}</p>
+              <div className="space-y-1.5 rounded-lg border border-teal-200 bg-teal-50 p-2.5">
+                <Label className="font-semibold text-teal-800">Dates</Label>
+                <p className="flex h-10 items-center rounded-md border border-teal-200 bg-white px-3 text-sm font-medium text-teal-900">{periodText}</p>
               </div>
             )}
-            <div className="space-y-1.5">
-              <Label>Group by</Label>
+            <div className="space-y-1.5 rounded-lg border border-amber-200 bg-amber-50 p-2.5">
+              <Label className="font-semibold text-amber-800">Group by</Label>
               <Select value={config.groupBy} onValueChange={(v) => set("groupBy", v as GroupBy)}>
-                <SelectTrigger>
+                <SelectTrigger className="bg-white">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -723,14 +723,14 @@ export function ProductReport() {
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-1.5">
-              <Label>Then by</Label>
+            <div className="space-y-1.5 rounded-lg border border-orange-200 bg-orange-50 p-2.5">
+              <Label className="font-semibold text-orange-800">Then by</Label>
               <Select
                 value={config.thenBy}
                 onValueChange={(v) => set("thenBy", v as GroupBy)}
                 disabled={config.groupBy === "none"}
               >
-                <SelectTrigger>
+                <SelectTrigger className="bg-white">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -747,8 +747,8 @@ export function ProductReport() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 border-t pt-3">
-            <span className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-orange-200 bg-orange-50/70 p-2.5">
+            <span className="flex items-center gap-1.5 text-sm font-semibold text-orange-800">
               <Filter className="h-4 w-4" /> Filters
             </span>
             <MultiSelect label="Clients" options={options.clients} value={config.filters.clients} onChange={(v) => setFilter("clients", v)} />
@@ -784,11 +784,11 @@ export function ProductReport() {
                 value={config.filters.search}
                 onChange={(e) => setFilter("search", e.target.value)}
                 placeholder="Search item, client or note"
-                className="h-9 pl-8"
+                className="h-9 bg-white pl-8"
               />
             </div>
             {activeFilters > 0 && (
-              <Button size="sm" variant="ghost" onClick={() => set("filters", emptyFilters())}>
+              <Button size="sm" variant="destructive-ghost" onClick={() => set("filters", emptyFilters())}>
                 <RotateCcw className="mr-1.5 h-3.5 w-3.5" /> Clear filters ({activeFilters})
               </Button>
             )}
@@ -797,7 +797,7 @@ export function ProductReport() {
           <div className="flex flex-wrap items-center gap-2 border-t pt-3">
             <Popover>
               <PopoverTrigger asChild>
-                <Button size="sm" variant="outline" className="h-9">
+                <Button size="sm" variant="outline" className="h-9 border-teal-300 bg-teal-50 text-teal-800 hover:bg-teal-100">
                   <Columns3 className="mr-1.5 h-4 w-4" /> Columns ({cols.length})
                 </Button>
               </PopoverTrigger>
@@ -828,7 +828,7 @@ export function ProductReport() {
 
             <Popover>
               <PopoverTrigger asChild>
-                <Button size="sm" variant="outline" className="h-9">
+                <Button size="sm" variant="outline" className="h-9 border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100">
                   <BookmarkPlus className="mr-1.5 h-4 w-4" /> Saved reports{saved.length ? ` (${saved.length})` : ""}
                 </Button>
               </PopoverTrigger>
@@ -869,21 +869,21 @@ export function ProductReport() {
               </PopoverContent>
             </Popover>
 
-            <Button size="sm" variant="ghost" className="h-9" onClick={() => setConfig(defaultConfig())}>
+            <Button size="sm" variant="destructive-ghost" className="h-9" onClick={() => setConfig(defaultConfig())}>
               <RotateCcw className="mr-1.5 h-4 w-4" /> Reset report
             </Button>
 
             <div className="ml-auto flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" className="h-9" onClick={load} disabled={loading}>
+              <Button size="sm" variant="outline" className="h-9 border-teal-300 text-teal-800 hover:bg-teal-50" onClick={load} disabled={loading}>
                 <RefreshCw className={cn("mr-1.5 h-4 w-4", loading && "animate-spin")} /> Refresh
               </Button>
-              <Button size="sm" variant="success-outline" className="h-9" onClick={exportExcel} disabled={!filtered.length}>
+              <Button size="sm" variant="success" className="h-9" onClick={exportExcel} disabled={!filtered.length}>
                 <FileSpreadsheet className="mr-1.5 h-4 w-4" /> Excel
               </Button>
-              <Button size="sm" variant="outline" className="h-9" onClick={exportCsv} disabled={!filtered.length}>
+              <Button size="sm" variant="action" className="h-9" onClick={exportCsv} disabled={!filtered.length}>
                 <FileText className="mr-1.5 h-4 w-4" /> CSV
               </Button>
-              <Button size="sm" variant="outline" className="h-9" onClick={print} disabled={!filtered.length}>
+              <Button size="sm" className="h-9 bg-red-600 text-white hover:bg-red-700" onClick={print} disabled={!filtered.length}>
                 <Printer className="mr-1.5 h-4 w-4" /> Print / PDF
               </Button>
             </div>
@@ -894,17 +894,19 @@ export function ProductReport() {
       {/* --- summary --------------------------------------------------- */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         {[
-          { label: "Sales", value: formatCurrency(grand.sales), card: "border-teal-200 border-l-teal-500 bg-teal-50", tone: "text-teal-800" },
-          { label: "Qty sold", value: grand.quantity.toLocaleString("en-US"), card: "border-amber-200 border-l-amber-500 bg-amber-50", tone: "text-amber-800" },
-          { label: "Invoices", value: grand.invoices.toLocaleString("en-US"), card: "border-slate-200 border-l-slate-500 bg-slate-50", tone: "text-slate-800" },
-          { label: "Paid (cash + MoMo)", value: formatCurrency(grand.cash + grand.momo), card: "border-emerald-200 border-l-emerald-500 bg-emerald-50", tone: "text-emerald-700" },
-          { label: "Collected later", value: formatCurrency(grand.collected), card: "border-orange-200 border-l-orange-500 bg-orange-50", tone: "text-orange-700" },
-          { label: "Still owed", value: formatCurrency(grand.owed), card: grand.owed > 0 ? "border-red-200 border-l-red-500 bg-red-50" : "border-emerald-200 border-l-emerald-500 bg-emerald-50", tone: grand.owed > 0 ? "text-red-600" : "text-emerald-700" },
+          { label: "Sales", value: formatCurrency(grand.sales), tone: "text-foreground" },
+          { label: "Qty sold", value: grand.quantity.toLocaleString("en-US"), tone: "text-foreground" },
+          { label: "Invoices", value: grand.invoices.toLocaleString("en-US"), tone: "text-foreground" },
+          { label: "Cash + MoMo", value: formatCurrency(grand.cash + grand.momo), tone: "text-success" },
+          { label: "Collected later", value: formatCurrency(grand.collected), tone: "text-info" },
+          { label: "Still owed", value: formatCurrency(grand.owed), tone: grand.owed > 0 ? "text-destructive" : "text-foreground" },
         ].map((s) => (
-          <div key={s.label} className={cn("rounded-xl border border-l-4 p-3 shadow-sm", s.card)}>
-            <p className={cn("text-xs font-semibold uppercase tracking-wide opacity-80", s.tone)}>{s.label}</p>
-            <p className={cn("mt-1 text-xl font-bold tabular-nums", s.tone)}>{s.value}</p>
-          </div>
+          <Card key={s.label}>
+            <CardContent className="p-3">
+              <p className="text-xs font-medium text-muted-foreground">{s.label}</p>
+              <p className={cn("mt-1 text-lg font-semibold tabular-nums", s.tone)}>{s.value}</p>
+            </CardContent>
+          </Card>
         ))}
       </div>
 
