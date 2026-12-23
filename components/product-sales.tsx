@@ -17,8 +17,7 @@ import {
   ChevronRight,
   Download,
   FileSpreadsheet,
-  Minus,
-  Plus,
+  FilePlus,
   RefreshCw,
   Search,
   Tag,
@@ -46,7 +45,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
 import {
   ProductSaleReceipt,
   type ProductSaleReceiptData,
@@ -55,15 +53,12 @@ import { generateProductSalePDF } from "@/lib/product-receipt-pdf";
 import { formatCurrency, getLocalDateString } from "@/lib/utils";
 import {
   PRODUCT_ITEM_NAMES,
-  categoryKind,
-  lookupItemCategory,
 } from "@/lib/item-catalog";
 import { loadItemCatalog, sizesFor } from "@/lib/item-catalog-db";
 import { toast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabase";
 import {
   addDaysYmd,
-  addExtraSale,
   addExtraSalePayment,
   deleteExtraSale,
   extraSaleClientFieldsReady,
@@ -74,7 +69,17 @@ import {
   updateExtraSale,
   type UnpaidExtraSale,
 } from "@/lib/daily-cash-report";
-import { ProductPicker } from "@/components/product-sales/product-picker";
+import {
+  ProductInvoiceForm,
+  type ClientOption,
+} from "@/components/product-sales/product-invoice-form";
+import {
+  ProductInvoiceList,
+  receiptOf,
+} from "@/components/product-sales/product-invoice-list";
+import { categoryFor, soldAtFor } from "@/lib/product-invoices";
+
+type PageTab = "new" | "invoices" | "daily";
 import {
   PRODUCT_OPTIONS_ID,
   SaleTable,
@@ -85,43 +90,9 @@ import {
   type SaleRowData,
 } from "@/components/product-sales/sale-table";
 
-type PayMode = "cash" | "momo" | "split" | "credit";
-type Buyer = "walkin" | "client";
-type ClientOption = { id: string; name: string; phone: string };
+
 
 const toNumber = (value: string) => Number(value.replace(/[^0-9.]/g, "")) || 0;
-
-const PAY_LABELS: Record<PayMode, string> = {
-  cash: "Cash",
-  momo: "MoMo",
-  split: "Cash + MoMo",
-  credit: "On credit",
-};
-
-// A sale typed for a past day is stamped at midday of that day; a sale typed
-// today is stamped now, so the time on the report is the real one.
-function soldAtFor(ymd: string): string {
-  if (ymd === getLocalDateString()) return new Date().toISOString();
-  const [y, m, d] = ymd.split("-").map((n) => Number(n));
-  return new Date(y, (m || 1) - 1, d || 1, 12, 0, 0, 0).toISOString();
-}
-
-// Hangers, covers and other extras are "extra"; the shop's products are
-// "product". The daily report splits them the same way. A size in brackets
-// ("Omo (1L)") belongs to the product.
-function categoryFor(description: string): "product" | "extra" {
-  const name = description.replace(/\s*\([^)]*\)\s*$/, "");
-  const known = lookupItemCategory(name) ?? lookupItemCategory(description);
-  if (known) {
-    const kind = categoryKind(known);
-    return kind === "dry_cleaning" ? "product" : kind;
-  }
-  return /hanger|cover|bag|bouquet|container|jerry ?can|bucket/i.test(
-    description
-  )
-    ? "extra"
-    : "product";
-}
 
 const ymdOf = (iso: string) => {
   const d = new Date(iso);
@@ -217,6 +188,17 @@ export function ProductSales() {
   // don't exist, so sales are recorded without a client rather than failing.
   const [clients, setClients] = useState<ClientOption[]>([]);
   const [clientFieldsReady, setClientFieldsReady] = useState(true);
+  const [pageTab, setPageTab] = useState<PageTab>("new");
+  const [reloadToken, setReloadToken] = useState(0);
+  const saveClientLocally = useCallback(
+    (client: ClientOption) =>
+      setClients((all) =>
+        all.some((c) => c.id === client.id)
+          ? all.map((c) => (c.id === client.id ? client : c))
+          : [...all, client].sort((a, b) => a.name.localeCompare(b.name))
+      ),
+    []
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -225,11 +207,19 @@ export function ProductSales() {
       if (!cancelled) setCatalogReady(true);
       const ready = await extraSaleClientFieldsReady();
       if (!cancelled) setClientFieldsReady(ready);
-      const { data } = await supabase
-        .from("clients")
-        .select("id, name, phone")
-        .order("name");
-      if (!cancelled) setClients((data || []) as ClientOption[]);
+      // Supabase returns at most 1000 rows a request: read every page.
+      const all: ClientOption[] = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await supabase
+          .from("clients")
+          .select("id, name, phone")
+          .order("name")
+          .range(from, from + 999);
+        if (error || !data) break;
+        for (const c of data as any[]) all.push({ ...c, phone: c.phone || "" });
+        if (data.length < 1000) break;
+      }
+      if (!cancelled) setClients(all);
     })();
     return () => {
       cancelled = true;
@@ -316,6 +306,13 @@ export function ProductSales() {
       a.key === "__walkin" ? 1 : b.key === "__walkin" ? -1 : b.owed - a.owed
     );
   }, [unpaid, clients]);
+  const debtFor = useCallback(
+    (name: string) => {
+      const d = debtors.find((x) => x.key === nameKey(name));
+      return d ? { owed: d.owed, count: d.sales.length } : undefined;
+    },
+    [debtors]
+  );
 
   const totalOwed = debtors.reduce((sum, d) => sum + d.owed, 0);
   const [debtorQuery, setDebtorQuery] = useState("");
@@ -396,162 +393,6 @@ export function ProductSales() {
     await load(selectedDate, daysShown);
     await runSearch();
   }, [load, selectedDate, daysShown, runSearch]);
-
-  // --- the sale being typed ----------------------------------------------
-  const [product, setProduct] = useState("");
-  const [size, setSize] = useState<string | null>(null);
-  const [quantity, setQuantity] = useState("1");
-  const [amount, setAmount] = useState("");
-  // True while the amount comes from the size price, so quantity updates it.
-  const [autoAmount, setAutoAmount] = useState(false);
-  const [payMode, setPayMode] = useState<PayMode>("cash");
-  const [splitCash, setSplitCash] = useState("");
-  const [splitMomo, setSplitMomo] = useState("");
-  const [buyer, setBuyer] = useState<Buyer>("walkin");
-  const [clientQuery, setClientQuery] = useState("");
-  const [notes, setNotes] = useState("");
-  const [saving, setSaving] = useState(false);
-  const productInput = useRef<HTMLInputElement>(null);
-
-  const sizes = useMemo(
-    () => (product && catalogReady ? sizesFor(product) : []),
-    [product, catalogReady]
-  );
-  const sizePrice = sizes.find((s) => s.label === size)?.price ?? null;
-
-  const pickProduct = (name: string) => {
-    setProduct(name);
-    setSize(null);
-    if (autoAmount) {
-      setAmount("");
-      setAutoAmount(false);
-    }
-  };
-
-  const pickSize = (label: string | null) => {
-    setSize(label);
-    const price = sizes.find((s) => s.label === label)?.price ?? null;
-    if (price) {
-      setAmount(String(price * Math.max(1, Number(quantity) || 1)));
-      setAutoAmount(true);
-    } else if (autoAmount) {
-      setAmount("");
-      setAutoAmount(false);
-    }
-  };
-
-  const changeQuantity = (next: number) => {
-    const qty = Math.max(1, next || 1);
-    setQuantity(String(qty));
-    if (autoAmount && sizePrice) setAmount(String(sizePrice * qty));
-  };
-
-  const description = product ? (size ? `${product} (${size})` : product) : "";
-  const amountValue = toNumber(amount);
-  const draftCash =
-    payMode === "cash" ? amountValue : payMode === "split" ? toNumber(splitCash) : 0;
-  const draftMomo =
-    payMode === "momo" ? amountValue : payMode === "split" ? toNumber(splitMomo) : 0;
-  const draftBalance = Math.max(0, amountValue - draftCash - draftMomo);
-
-  const buyerName = buyer === "client" ? clientQuery.trim() : "";
-  const chosenClient = buyerName
-    ? clients.find((c) => nameKey(c.name) === nameKey(buyerName))
-    : undefined;
-  const clientMatches =
-    buyerName && !chosenClient
-      ? clients
-          .filter(
-            (c) =>
-              c.name.toLowerCase().includes(buyerName.toLowerCase()) ||
-              (buyerName.length > 2 && c.phone.includes(buyerName))
-          )
-          .slice(0, 6)
-      : [];
-  const buyerDebt = buyerName
-    ? debtors.find((d) => d.key === nameKey(buyerName))
-    : undefined;
-
-  const resetDraft = () => {
-    setProduct("");
-    setSize(null);
-    setQuantity("1");
-    setAmount("");
-    setAutoAmount(false);
-    setPayMode("cash");
-    setSplitCash("");
-    setSplitMomo("");
-    setBuyer("walkin");
-    setClientQuery("");
-    setNotes("");
-  };
-
-  const submitSale = async () => {
-    if (!product) {
-      toast({ title: "Search and pick the product", variant: "destructive" });
-      productInput.current?.focus();
-      return;
-    }
-    if (amountValue <= 0) {
-      toast({ title: "Enter the amount", variant: "destructive" });
-      return;
-    }
-    if (buyer === "client" && !buyerName) {
-      toast({
-        title: "Enter the client, or choose Walk-in customer",
-        variant: "destructive",
-      });
-      return;
-    }
-    if (payMode === "credit" && buyer === "walkin" && clientFieldsReady) {
-      toast({
-        title: "Who owes this?",
-        description: "A sale on credit needs the client's name.",
-        variant: "destructive",
-      });
-      return;
-    }
-    if (draftCash + draftMomo > amountValue + 0.5) {
-      toast({
-        title: "Paid more than the amount",
-        description: "Check the cash and MoMo parts.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    setSaving(true);
-    try {
-      await addExtraSale({
-        soldAt: soldAtFor(selectedDate),
-        category: categoryFor(description),
-        description,
-        quantity: Math.max(1, Math.round(Number(quantity) || 1)),
-        totalPrice: amountValue,
-        amountPaidCash: draftCash,
-        amountPaidMomo: draftMomo,
-        notes: notes.trim() || null,
-        ...(clientFieldsReady
-          ? {
-              clientId: chosenClient?.id ?? null,
-              clientName: chosenClient?.name ?? (buyerName || null),
-            }
-          : {}),
-      });
-      toast({ title: `${description} recorded` });
-      resetDraft();
-      productInput.current?.focus();
-      await refresh();
-    } catch (error: any) {
-      toast({
-        title: "Could not save the sale",
-        description: error?.message || "Please try again.",
-        variant: "destructive",
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
 
   // --- edit a recorded sale, right in its row -----------------------------
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -774,9 +615,9 @@ export function ProductSales() {
       {/* --- header --------------------------------------------------------- */}
       <div className="container mx-auto flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-xl font-bold">Sell products</h1>
+          <h1 className="text-xl font-bold">Products</h1>
           <p className="text-sm text-muted-foreground">
-            Detergents, hangers and covers — cash, MoMo, or on credit.
+            Product invoices for known clients — cash, MoMo, or on credit.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -785,6 +626,53 @@ export function ProductSales() {
               <Tag className="mr-2 h-4 w-4" /> Item list &amp; sizes
             </Button>
           </Link>
+          <Button size="sm" onClick={() => setPageTab("new")}>
+            <FilePlus className="mr-2 h-4 w-4" /> New product invoice
+          </Button>
+        </div>
+      </div>
+
+      <div className="container mx-auto px-4 pb-10">
+        <Tabs value={pageTab} onValueChange={(v) => setPageTab(v as PageTab)}>
+          <TabsList className="mb-4">
+            <TabsTrigger value="new">New invoice</TabsTrigger>
+            <TabsTrigger value="invoices">Invoices</TabsTrigger>
+            <TabsTrigger value="daily">Daily sales &amp; debts</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="new" forceMount className="data-[state=inactive]:hidden">
+            <div className="mx-auto max-w-4xl">
+              <ProductInvoiceForm
+                clients={clients}
+                catalogReady={catalogReady}
+                debtFor={debtFor}
+                onClientSaved={saveClientLocally}
+                onSaved={async (invoice, phone) => {
+                  setReceiptSale(receiptOf(invoice, phone));
+                  setPageTab("invoices");
+                  setReloadToken((n) => n + 1);
+                  await refresh();
+                }}
+              />
+            </div>
+          </TabsContent>
+
+          <TabsContent value="invoices">
+            <ProductInvoiceList
+              clients={clients}
+              catalogReady={catalogReady}
+              reloadToken={reloadToken}
+              debtFor={debtFor}
+              onClientSaved={saveClientLocally}
+              onChanged={() => {
+                setReloadToken((n) => n + 1);
+                refresh();
+              }}
+            />
+          </TabsContent>
+
+          <TabsContent value="daily">
+            <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
           <Button
             variant={isToday ? "default" : "outline"}
             size="sm"
@@ -812,302 +700,11 @@ export function ProductSales() {
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           </Button>
         </div>
-      </div>
-
-      <div className="container mx-auto px-4 pb-10">
-        {!isToday && (
-          <p className="mb-3 rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-800">
-            Recording sales on <strong>{dayLabel(selectedDate)}</strong>, not
-            today.
-          </p>
-        )}
-
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
-          {/* --- sell --------------------------------------------------------- */}
-          <div className="h-fit overflow-hidden rounded-xl border bg-card shadow-sm lg:sticky lg:top-20">
-            <div className="flex items-center justify-between border-b bg-muted/40 px-4 py-3">
-              <p className="text-base font-semibold">New sale</p>
-              <span className="text-xs text-muted-foreground">
-                {isToday ? "Today" : dayLabel(selectedDate)}
-              </span>
-            </div>
-
-            <div className="divide-y">
-              {/* 1. product ------------------------------------------------- */}
-              <FormStep n={1} title="Product">
-                <ProductPicker
-                  value={product}
-                  onPick={pickProduct}
-                  inputRef={productInput}
-                />
-                {product && (
-                  <div className="mt-3">
-                    <p className="mb-1.5 text-xs font-medium text-muted-foreground">Size</p>
-                    <div className="flex flex-wrap gap-2">
-                      {sizes.map((s) => (
-                        <Button
-                          key={s.label}
-                          type="button"
-                          size="sm"
-                          variant={size === s.label ? "default" : "outline"}
-                          onClick={() => pickSize(s.label)}
-                          className="h-auto flex-col items-start px-3 py-1.5"
-                        >
-                          <span>{s.label}</span>
-                          <span className="text-xs opacity-70">
-                            {s.price ? formatCurrency(s.price) : "no price"}
-                          </span>
-                        </Button>
-                      ))}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={size === null ? "secondary" : "ghost"}
-                        onClick={() => pickSize(null)}
-                      >
-                        No size
-                      </Button>
-                    </div>
-                    {sizes.length === 0 && (
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        No sizes for {product} yet —{" "}
-                        <Link href="/items" className="text-primary underline">
-                          add them in the item list
-                        </Link>
-                        .
-                      </p>
-                    )}
-                  </div>
-                )}
-              </FormStep>
-
-              {/* 2. quantity & amount ---------------------------------------- */}
-              <FormStep n={2} title="Quantity & amount">
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <Label className="text-xs text-muted-foreground">Quantity</Label>
-                    <div className="flex items-center gap-1">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon"
-                        onClick={() => changeQuantity(Number(quantity) - 1)}
-                        disabled={Number(quantity) <= 1}
-                        title="One less"
-                      >
-                        <Minus className="h-4 w-4" />
-                      </Button>
-                      <Input
-                        value={quantity}
-                        inputMode="numeric"
-                        onChange={(event) => {
-                          const raw = event.target.value.replace(/[^0-9]/g, "");
-                          setQuantity(raw);
-                          if (raw && autoAmount && sizePrice) {
-                            setAmount(String(sizePrice * Number(raw)));
-                          }
-                        }}
-                        className="w-14 text-center"
-                      />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon"
-                        onClick={() => changeQuantity(Number(quantity) + 1)}
-                        title="One more"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </div>
-                  <div>
-                    <Label htmlFor="product-amount" className="text-xs text-muted-foreground">
-                      Amount to pay
-                    </Label>
-                    <CurrencyInput
-                      id="product-amount"
-                      value={amount}
-                      onChange={(value) => {
-                        setAmount(value);
-                        setAutoAmount(false);
-                      }}
-                      placeholder="0"
-                    />
-                    {autoAmount && sizePrice ? (
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {quantity || 1} × {formatCurrency(sizePrice)}
-                      </p>
-                    ) : null}
-                  </div>
-                </div>
-              </FormStep>
-
-              {/* 3. client -------------------------------------------------- */}
-              <FormStep n={3} title="Client">
-                <div className="grid grid-cols-2 gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={buyer === "walkin" ? "default" : "outline"}
-                    onClick={() => {
-                      setBuyer("walkin");
-                      setClientQuery("");
-                    }}
-                  >
-                    Walk-in
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={buyer === "client" ? "default" : "outline"}
-                    onClick={() => setBuyer("client")}
-                    disabled={!clientFieldsReady}
-                  >
-                    Named client
-                  </Button>
-                </div>
-                {buyer === "client" && (
-                  <div className="relative mt-2">
-                    <Input
-                      value={clientQuery}
-                      onChange={(event) => setClientQuery(event.target.value)}
-                      placeholder="Client name or phone"
-                      autoFocus
-                    />
-                    {clientMatches.length > 0 && (
-                      <ul className="absolute z-20 mt-1 max-h-52 w-full overflow-auto rounded-md border bg-background shadow-md">
-                        {clientMatches.map((client) => (
-                          <li key={client.id}>
-                            <button
-                              type="button"
-                              onClick={() => setClientQuery(client.name)}
-                              className="w-full px-3 py-2 text-left text-sm hover:bg-muted"
-                            >
-                              {client.name}
-                              {client.phone ? (
-                                <span className="ml-2 text-xs text-muted-foreground">
-                                  {client.phone}
-                                </span>
-                              ) : null}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                )}
-                {buyer === "client" && chosenClient && (
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Linked to the existing client record.
-                  </p>
-                )}
-                {buyerDebt && (
-                  <p className="mt-2 rounded bg-red-50 px-2 py-1 text-xs text-red-700">
-                    {buyerDebt.name} already owes{" "}
-                    <strong>{formatCurrency(buyerDebt.owed)}</strong> on{" "}
-                    {buyerDebt.sales.length} sale(s).
-                  </p>
-                )}
-                {!clientFieldsReady && (
-                  <p className="mt-1 text-xs text-amber-700">
-                    Clients can&apos;t be saved yet — run
-                    scripts/add-extra-sale-client.sql in Supabase.
-                  </p>
-                )}
-              </FormStep>
-
-              {/* 4. payment ------------------------------------------------- */}
-              <FormStep n={4} title="Payment">
-                <div className="grid grid-cols-2 gap-2">
-                  {(Object.keys(PAY_LABELS) as PayMode[]).map((mode) => (
-                    <Button
-                      key={mode}
-                      type="button"
-                      size="sm"
-                      variant={payMode === mode ? "default" : "outline"}
-                      onClick={() => {
-                        setPayMode(mode);
-                        if (mode === "credit" && buyer === "walkin") {
-                          setBuyer("client");
-                        }
-                      }}
-                    >
-                      {PAY_LABELS[mode]}
-                    </Button>
-                  ))}
-                </div>
-                {payMode === "split" && (
-                  <div className="mt-3 grid grid-cols-2 gap-3">
-                    <div>
-                      <Label htmlFor="split-cash" className="text-xs text-muted-foreground">
-                        Cash part
-                      </Label>
-                      <CurrencyInput id="split-cash" value={splitCash} onChange={setSplitCash} />
-                    </div>
-                    <div>
-                      <Label htmlFor="split-momo" className="text-xs text-muted-foreground">
-                        MoMo part
-                      </Label>
-                      <CurrencyInput id="split-momo" value={splitMomo} onChange={setSplitMomo} />
-                    </div>
-                  </div>
-                )}
-              </FormStep>
-
-              {/* 5. notes --------------------------------------------------- */}
-              <FormStep n={5} title="Notes" hint="optional">
-                <Textarea
-                  value={notes}
-                  onChange={(event) => setNotes(event.target.value)}
-                  placeholder="e.g. will pay on Friday, colour blue, delivered to office…"
-                  rows={2}
-                  maxLength={500}
-                  className="resize-none"
-                />
-              </FormStep>
-            </div>
-
-            {/* summary + save ----------------------------------------------- */}
-            <div className="space-y-3 border-t bg-muted/40 p-4">
-              <div className="text-sm">
-                <div className="flex items-baseline justify-between gap-3">
-                  <span className="truncate font-medium">
-                    {description ? (
-                      <>
-                        {Math.max(1, Number(quantity) || 1)} × {description}
-                      </>
-                    ) : (
-                      <span className="text-muted-foreground">No product picked</span>
-                    )}
-                  </span>
-                  <span className="text-lg font-bold tabular-nums">
-                    {formatCurrency(amountValue)}
-                  </span>
-                </div>
-                <p className="mt-0.5 text-xs">
-                  {buyer === "client" && buyerName ? `${buyerName} · ` : "Walk-in · "}
-                  {payMode === "credit" ? (
-                    <span className="font-semibold text-red-600">all on credit</span>
-                  ) : (
-                    <span className="text-muted-foreground">
-                      paying now {formatCurrency(draftCash + draftMomo)}
-                      {draftBalance > 0 && (
-                        <span className="font-semibold text-red-600">
-                          {" "}
-                          · owing {formatCurrency(draftBalance)}
-                        </span>
-                      )}
-                    </span>
-                  )}
-                </p>
-              </div>
-              <Button onClick={submitSale} disabled={saving} className="h-11 w-full text-base">
-                <Plus className="mr-2 h-4 w-4" />
-                {saving ? "Saving..." : "Save sale"}
-              </Button>
-            </div>
-          </div>
-
+            {!isToday && (
+              <p className="mb-3 rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-800">
+                Showing <strong>{dayLabel(selectedDate)}</strong>, not today.
+              </p>
+            )}
           {/* --- records ------------------------------------------------------ */}
           <div className="min-w-0">
             <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -1403,7 +1000,8 @@ export function ProductSales() {
               </TabsContent>
             </Tabs>
           </div>
-        </div>
+          </TabsContent>
+        </Tabs>
       </div>
 
       {/* --- collect dialog -------------------------------------------------- */}

@@ -6,7 +6,10 @@
 
 import jsPDF from "jspdf";
 import { formatCurrency } from "./utils";
-import type { ProductSaleReceiptData } from "@/components/product-sale-receipt";
+import {
+  receiptLines,
+  type ProductSaleReceiptData,
+} from "@/components/product-sale-receipt";
 
 export function generateProductSalePDF(sale: ProductSaleReceiptData): void {
   const doc = new jsPDF({ orientation: "p", unit: "mm", format: "a4" });
@@ -16,9 +19,7 @@ export function generateProductSalePDF(sale: ProductSaleReceiptData): void {
   const collected = sale.collected || 0;
   const paid = sale.amountPaidCash + sale.amountPaidMomo + collected;
   const balance = Math.max(0, sale.totalPrice - paid);
-  const unitPrice = sale.quantity
-    ? sale.totalPrice / sale.quantity
-    : sale.totalPrice;
+  const items = receiptLines(sale);
   const status =
     balance <= 0 ? "PAID" : paid > 0 ? "PARTLY PAID" : "ON CREDIT";
 
@@ -60,6 +61,11 @@ export function generateProductSalePDF(sale: ProductSaleReceiptData): void {
   doc.line(110, 54, right, 54);
   doc.setFontSize(12);
   doc.text(sale.clientName || "Walk-in customer", left, 61);
+  if (sale.clientPhone) {
+    doc.setFontSize(10);
+    doc.text(sale.clientPhone, left, 66);
+    doc.setFontSize(12);
+  }
   doc.setFont("helvetica", "bold");
   doc.text(status, 110, 61);
 
@@ -74,17 +80,22 @@ export function generateProductSalePDF(sale: ProductSaleReceiptData): void {
   doc.text("Unit price", 165, tableTop + 5.5, { align: "right" });
   doc.text("Amount", right - 2, tableTop + 5.5, { align: "right" });
   doc.setFont("helvetica", "normal");
-  doc.rect(left, tableTop, right - left, 8 + 9);
-  doc.line(left, tableTop + 8, right, tableTop + 8);
-  doc.text(sale.description, left + 2, tableTop + 14);
-  doc.text(String(sale.quantity), 130, tableTop + 14, { align: "right" });
-  doc.text(formatCurrency(unitPrice), 165, tableTop + 14, { align: "right" });
-  doc.text(formatCurrency(sale.totalPrice), right - 2, tableTop + 14, {
-    align: "right",
+  const rowH = 9;
+  doc.rect(left, tableTop, right - left, 8 + rowH * items.length);
+  items.forEach((item, i) => {
+    const rowY = tableTop + 8 + rowH * i;
+    doc.line(left, rowY, right, rowY);
+    const unit = item.quantity ? item.totalPrice / item.quantity : item.totalPrice;
+    doc.text(item.description, left + 2, rowY + 6);
+    doc.text(String(item.quantity), 130, rowY + 6, { align: "right" });
+    doc.text(formatCurrency(unit), 165, rowY + 6, { align: "right" });
+    doc.text(formatCurrency(item.totalPrice), right - 2, rowY + 6, {
+      align: "right",
+    });
   });
 
   // Money
-  let y = tableTop + 28;
+  let y = tableTop + 8 + rowH * items.length + 11;
   const amountX = right - 2;
   const labelX = 130;
   const line = (label: string, value: string, bold = false) => {
@@ -109,10 +120,11 @@ export function generateProductSalePDF(sale: ProductSaleReceiptData): void {
   // Footer
   doc.setFont("helvetica", "normal");
   doc.setFontSize(10);
-  doc.text("Thank you for your business.", left, 150);
-  doc.text("Served by", 150, 146);
+  const footY = Math.max(150, y + 20);
+  doc.text("Thank you for your business.", left, footY);
+  doc.text("Served by", 150, footY - 4);
   doc.setLineWidth(0.3);
-  doc.line(150, 154, right, 154);
+  doc.line(150, footY + 4, right, footY + 4);
 
   doc.save(
     `receipt-${sale.id.slice(0, 8)}-${new Date(sale.soldAt)

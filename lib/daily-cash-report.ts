@@ -396,6 +396,37 @@ export async function deleteWithdrawal(id: string): Promise<void> {
 }
 
 export async function deleteExtraSale(id: string): Promise<void> {
+  // Deleting a sale also deletes the money collected on it later (cascade),
+  // which would silently change past daily reports. Refuse instead.
+  const { data: payments, error: payError } = await supabase
+    .from("extra_sale_payments")
+    .select("id")
+    .eq("extra_sale_id", id)
+    .limit(1);
+  if (!payError && payments && payments.length > 0) {
+    throw new Error(
+      "Money was already collected later on this sale, so it can't be deleted. Edit it instead."
+    );
+  }
+  // Keep a copy of the row in the activity log before it goes.
+  const { data: before } = await supabase
+    .from("extra_sales")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+  if (before) {
+    const { error: logError } = await supabase.from("audit_logs").insert({
+      action: "delete",
+      entity_type: "extra_sale",
+      entity_id: id,
+      changes: { before } as any,
+    });
+    if (logError) {
+      throw new Error(
+        "Could not write the backup copy to the activity log, so nothing was deleted."
+      );
+    }
+  }
   const { error } = await supabase.from("extra_sales").delete().eq("id", id);
   if (error) throw new Error(error.message);
 }
@@ -681,7 +712,7 @@ export async function addExtraSale(input: {
   clientId?: string | null;
   clientName?: string | null;
   notes?: string | null;
-}): Promise<void> {
+}): Promise<string> {
   const row: Record<string, unknown> = {
     sold_at: input.soldAt,
     category: input.category,
@@ -696,7 +727,11 @@ export async function addExtraSale(input: {
   if (input.clientId !== undefined) row.client_id = input.clientId;
   if (input.clientName !== undefined) row.client_name = input.clientName;
   if (input.notes) row.notes = input.notes;
-  const { error } = await supabase.from("extra_sales").insert(row);
+  const { data, error } = await supabase
+    .from("extra_sales")
+    .insert(row)
+    .select("id")
+    .single();
   if (error) {
     if (input.notes && /notes/i.test(error.message)) {
       throw new Error(
@@ -705,6 +740,7 @@ export async function addExtraSale(input: {
     }
     throw new Error(error.message);
   }
+  return (data as { id: string }).id;
 }
 
 // --- written comment on page 1 -------------------------------------------

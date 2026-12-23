@@ -203,7 +203,7 @@ async function findClientByPhone(phone: string): Promise<Client | null> {
   return {
     id: row.id,
     name: row.name,
-    phone: row.phone,
+    phone: row.phone || "",
     address: row.address || "",
     visitCount: row.visit_count || 0,
     rewardClaimed: row.reward_claimed || false,
@@ -436,7 +436,7 @@ export const useSupabaseStore = create<SupabaseStore>((set, get) => ({
       const clients: Client[] = allRows.map((client) => ({
         id: client.id,
         name: client.name,
-        phone: client.phone,
+        phone: client.phone || "",
         address: client.address || "",
         visitCount: client.visit_count || 0,
         rewardClaimed: client.reward_claimed || false,

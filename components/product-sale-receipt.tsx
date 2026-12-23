@@ -16,7 +16,21 @@ export type ProductSaleReceiptData = {
   amountPaidMomo: number;
   collected?: number;
   clientName?: string | null;
+  clientPhone?: string | null;
+  // Several products bought together; when absent the sale is one line.
+  lines?: { description: string; quantity: number; totalPrice: number }[];
 };
+
+export const receiptLines = (sale: ProductSaleReceiptData) =>
+  sale.lines?.length
+    ? sale.lines
+    : [
+        {
+          description: sale.description,
+          quantity: sale.quantity,
+          totalPrice: sale.totalPrice,
+        },
+      ];
 
 export const ProductSaleReceipt = forwardRef<
   HTMLDivElement,
@@ -25,9 +39,6 @@ export const ProductSaleReceipt = forwardRef<
   const collected = sale.collected || 0;
   const paid = sale.amountPaidCash + sale.amountPaidMomo + collected;
   const balance = Math.max(0, sale.totalPrice - paid);
-  const unitPrice = sale.quantity
-    ? sale.totalPrice / sale.quantity
-    : sale.totalPrice;
   const status =
     balance <= 0 ? "PAID" : paid > 0 ? "PARTLY PAID" : "ON CREDIT";
 
@@ -79,6 +90,9 @@ export const ProductSaleReceipt = forwardRef<
           <p style={{ fontSize: "15px", fontWeight: 700 }}>
             {sale.clientName || "Walk-in customer"}
           </p>
+          {sale.clientPhone ? (
+            <p style={{ fontSize: "13px" }}>{sale.clientPhone}</p>
+          ) : null}
         </div>
         <div>
           <h3
@@ -121,18 +135,22 @@ export const ProductSaleReceipt = forwardRef<
           </tr>
         </thead>
         <tbody>
-          <tr>
-            <td className="border border-black px-2 py-1">{sale.description}</td>
-            <td className="border border-black px-2 py-1 text-right">
-              {sale.quantity}
-            </td>
-            <td className="border border-black px-2 py-1 text-right">
-              {formatCurrency(unitPrice)}
-            </td>
-            <td className="border border-black px-2 py-1 text-right">
-              {formatCurrency(sale.totalPrice)}
-            </td>
-          </tr>
+          {receiptLines(sale).map((item, i) => (
+            <tr key={i}>
+              <td className="border border-black px-2 py-1">{item.description}</td>
+              <td className="border border-black px-2 py-1 text-right">
+                {item.quantity}
+              </td>
+              <td className="border border-black px-2 py-1 text-right">
+                {formatCurrency(
+                  item.quantity ? item.totalPrice / item.quantity : item.totalPrice
+                )}
+              </td>
+              <td className="border border-black px-2 py-1 text-right">
+                {formatCurrency(item.totalPrice)}
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
 

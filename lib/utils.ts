@@ -32,8 +32,8 @@ export function generateInvoiceId(): string {
 // formats of the same number match: "0788123456", "+250788123456", and
 // "250 788 123 456" all normalize to "788123456". Used for both loose
 // client search and duplicate-client detection.
-export function normalizePhoneForMatch(phone: string): string {
-  let digits = phone.replace(/\D/g, '')
+export function normalizePhoneForMatch(phone: string | null | undefined): string {
+  let digits = (phone || '').replace(/\D/g, '')
   if (digits.startsWith('250')) digits = digits.slice(3)
   else if (digits.startsWith('0')) digits = digits.slice(1)
   return digits
