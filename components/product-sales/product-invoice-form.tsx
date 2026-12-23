@@ -26,6 +26,7 @@ import {
 } from "@/lib/utils";
 import { sizesFor } from "@/lib/item-catalog-db";
 import { ProductPicker } from "@/components/product-sales/product-picker";
+import { SizeIcon } from "@/components/size-icon";
 import {
   checkInvoice,
   createProductInvoice,
@@ -740,8 +741,9 @@ export function ProductInvoiceForm({
                           size="sm"
                           variant={line.size === s.label ? "default" : "outline"}
                           onClick={() => pickSize(line, s.label)}
-                          className="h-auto px-2.5 py-1"
+                          className="h-9 gap-1.5 px-3"
                         >
+                          <SizeIcon label={s.label} className="h-4 w-4 shrink-0" />
                           {s.label}
                           {s.price ? (
                             <span className="ml-1.5 text-[11px] opacity-70">

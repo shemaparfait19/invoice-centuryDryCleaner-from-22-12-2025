@@ -33,6 +33,7 @@ import { toast } from "@/hooks/use-toast";
 import { formatCurrency, getLocalDateString } from "@/lib/utils";
 import { loadItemCatalog, sizesFor } from "@/lib/item-catalog-db";
 import { ProductPicker } from "@/components/product-sales/product-picker";
+import { SizeIcon } from "@/components/size-icon";
 import {
   PRODUCT_STOCK_SQL,
   addProduction,
@@ -106,7 +107,9 @@ function ProductSizeField({
               size="sm"
               variant={size === s.label ? "default" : "outline"}
               onClick={() => onSize(s.label)}
+              className="h-9 gap-1.5 px-3"
             >
+              <SizeIcon label={s.label} className="h-4 w-4 shrink-0" />
               {s.label}
             </Button>
           ))}
@@ -483,7 +486,16 @@ export function ProductStock({ embedded = false }: { embedded?: boolean }) {
                     return (
                       <tr key={r.name} className="hover:bg-muted/30">
                         <td className={`${cell} font-medium`}>{r.product}</td>
-                        <td className={cell}>{r.size || "—"}</td>
+                        <td className={cell}>
+                          {r.size ? (
+                            <span className="inline-flex items-center gap-1.5">
+                              <SizeIcon label={r.size} className="h-4 w-4 text-muted-foreground" />
+                              {r.size}
+                            </span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
                         <td className={`${cell} text-right tabular-nums`}>{r.opening}</td>
                         <td className={`${cell} text-right tabular-nums text-success`}>
                           {r.made ? `+${r.made}` : 0}
