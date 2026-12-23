@@ -6,7 +6,7 @@
 // or opening it from another page keeps the right section highlighted.
 
 import Link from "next/link";
-import { ChristmasHat, isChristmasSeason } from "@/components/christmas-hat";
+import { isChristmasSeason } from "@/components/christmas-hat";
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -176,19 +176,26 @@ export function TopNav({ activeView, activePath, onSelectView, onNewInvoice }: T
     <header className="no-print sticky top-0 z-40 border-b bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
       <div className="container mx-auto flex h-16 items-center gap-3 px-4">
         <Link href="/" className="flex shrink-0 items-center gap-2.5" onClick={() => setMobileOpen(false)}>
-          <span className="relative h-9 w-9 shrink-0">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
+          {isChristmasSeason() ? (
+            // December: the shop's own festive badge (logo with Santa hat).
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src="/logo-christmas.png"
+              alt="Century Cleaning Agency"
+              width={42}
+              height={44}
+              className="h-11 w-auto shrink-0"
+            />
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element
             <img
               src="/logo.png"
               alt="Century Cleaning Agency"
               width={36}
               height={36}
-              className="h-9 w-9 rounded-full"
+              className="h-9 w-9 shrink-0 rounded-full"
             />
-            {isChristmasSeason() && (
-              <ChristmasHat className="-left-2.5 -top-[15px] h-[28px] w-[34px] -rotate-[20deg] drop-shadow" />
-            )}
-          </span>
+          )}
           <span className="hidden flex-col leading-none sm:flex">
             <span className="text-[15px] font-semibold tracking-tight">Century</span>
             <span className="mt-1 text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
