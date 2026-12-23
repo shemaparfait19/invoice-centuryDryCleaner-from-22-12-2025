@@ -151,8 +151,7 @@ export function TopNav({ activeView, activePath, onSelectView, onNewInvoice }: T
   const newInvoiceButton = (
     <Button
       size="sm"
-      variant="action"
-      className="h-9 gap-2"
+      className="h-9 gap-2 shadow-sm"
       onClick={onNewInvoice ? () => onNewInvoice() : undefined}
       asChild={!onNewInvoice}
       disabled={!isOnline}
