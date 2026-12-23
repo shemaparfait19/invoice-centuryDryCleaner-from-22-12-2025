@@ -68,8 +68,14 @@ type Dest = {
 const PRIMARY: Dest[] = [
   { key: "dashboard", label: "Dashboard", icon: LayoutDashboard, view: "dashboard" },
   { key: "invoices", label: "Invoices", icon: FileText, view: "invoices" },
+  { key: "products", label: "Products", icon: ShoppingBag, href: "/products" },
   { key: "clients", label: "Clients", icon: Users, view: "clients" },
-  { key: "reports", label: "Reports", icon: BarChart3, view: "reports" },
+];
+
+const REPORTS: Dest[] = [
+  { key: "reports", label: "Reports & analytics", icon: BarChart3, view: "reports" },
+  { key: "daily-report", label: "Daily cash report", icon: Receipt, href: "/daily-report" },
+  { key: "range-report", label: "Sales & debt report", icon: CalendarRange, href: "/range-report" },
 ];
 
 const WORK: Dest[] = [
@@ -79,15 +85,18 @@ const WORK: Dest[] = [
   { key: "recent-paid", label: "Paid invoices", icon: Banknote, view: "recent-paid" },
 ];
 
-const MONEY: Dest[] = [
-  { key: "range-report", label: "Sales & debt report", icon: CalendarRange, href: "/range-report" },
-  { key: "daily-report", label: "Daily cash report", icon: Receipt, href: "/daily-report" },
-  { key: "products", label: "Products", icon: ShoppingBag, href: "/products" },
-  { key: "stock", label: "Product stock", icon: Boxes, href: "/stock" },
+const CATALOG: Dest[] = [
+  { key: "stock", label: "Product stock", icon: Boxes, href: "/products?tab=stock" },
   { key: "items", label: "Items & categories", icon: Tag, href: "/items" },
 ];
 
 const SYSTEM: Dest[] = [{ key: "setup", label: "Setup", icon: Database, view: "setup" }];
+
+const MORE_GROUPS: { label: string; items: Dest[] }[] = [
+  { label: "Daily work", items: WORK },
+  { label: "Products & items", items: CATALOG },
+  { label: "System", items: SYSTEM },
+];
 
 const GROUP_LABEL = "px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
 
@@ -133,8 +142,12 @@ export function TopNav({ activeView, activePath, onSelectView, onNewInvoice }: T
   const isActive = (dest: Dest) => {
     if (dest.view) return activeView === dest.view;
     if (!activePath || !dest.href) return false;
-    return activePath === dest.href || activePath.startsWith(`${dest.href}/`);
+    const path = dest.href.split("?")[0];
+    if (dest.key === "products" && activePath === "/stock") return true;
+    if (dest.key === "stock") return activePath === "/stock";
+    return activePath === path || activePath.startsWith(`${path}/`);
   };
+  const anyActive = (list: Dest[]) => list.some(isActive);
 
   const handleClick = (dest: Dest) => (event: MouseEvent<HTMLAnchorElement>) => {
     setMobileOpen(false);
@@ -228,23 +241,28 @@ export function TopNav({ activeView, activePath, onSelectView, onNewInvoice }: T
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-9 gap-1.5 px-3 text-sm font-medium text-slate-700 hover:text-primary data-[state=open]:bg-accent data-[state=open]:text-primary"
-              >
-                More
-                <ChevronDown className="h-3.5 w-3.5" />
-                {urgentPickups > 0 && (
-                  <span className="ml-0.5 flex h-2 w-2 rounded-full bg-orange-500" />
+                className={cn(
+                  "h-9 gap-1.5 px-3 text-sm font-medium",
+                  anyActive(REPORTS)
+                    ? "bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 hover:text-primary-foreground"
+                    : "text-slate-700 hover:text-primary data-[state=open]:bg-accent data-[state=open]:text-primary"
                 )}
+              >
+                <BarChart3 className="h-4 w-4" />
+                Reports
+                <ChevronDown className="h-3.5 w-3.5" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-64">
-              <DropdownMenuLabel className={GROUP_LABEL}>Daily work</DropdownMenuLabel>
-              {WORK.map((dest) => (
+            <DropdownMenuContent align="start" className="w-60">
+              {REPORTS.map((dest) => (
                 <DropdownMenuItem key={dest.key} asChild>
                   <Link
                     href={hrefFor(dest)}
                     onClick={handleClick(dest)}
-                    className="flex w-full cursor-pointer items-center gap-2"
+                    className={cn(
+                      "flex w-full cursor-pointer items-center gap-2",
+                      isActive(dest) && "bg-primary/10 font-medium text-primary"
+                    )}
                   >
                     <dest.icon className="h-4 w-4 text-muted-foreground" />
                     {dest.label}
@@ -256,34 +274,54 @@ export function TopNav({ activeView, activePath, onSelectView, onNewInvoice }: T
                   </Link>
                 </DropdownMenuItem>
               ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
 
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel className={GROUP_LABEL}>Money</DropdownMenuLabel>
-              {MONEY.map((dest) => (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className={cn(
+                  "h-9 gap-1.5 px-3 text-sm font-medium",
+                  anyActive([...WORK, ...CATALOG, ...SYSTEM])
+                    ? "bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 hover:text-primary-foreground"
+                    : "text-slate-700 hover:text-primary data-[state=open]:bg-accent data-[state=open]:text-primary"
+                )}
+              >
+                More
+                <ChevronDown className="h-3.5 w-3.5" />
+                {urgentPickups > 0 && (
+                  <span className="ml-0.5 flex h-2 w-2 rounded-full bg-orange-500" />
+                )}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-64">
+              {MORE_GROUPS.map((group, i) => (
+                <div key={group.label}>
+                  {i > 0 && <DropdownMenuSeparator />}
+                  <DropdownMenuLabel className={GROUP_LABEL}>{group.label}</DropdownMenuLabel>
+                  {group.items.map((dest) => (
                 <DropdownMenuItem key={dest.key} asChild>
                   <Link
                     href={hrefFor(dest)}
                     onClick={handleClick(dest)}
-                    className="flex w-full cursor-pointer items-center gap-2"
+                    className={cn(
+                      "flex w-full cursor-pointer items-center gap-2",
+                      isActive(dest) && "bg-primary/10 font-medium text-primary"
+                    )}
                   >
                     <dest.icon className="h-4 w-4 text-muted-foreground" />
                     {dest.label}
+                    {badge(dest) && (
+                      <span className="ml-auto rounded-full bg-orange-500 px-2 py-0.5 text-[11px] font-semibold text-white">
+                        {badge(dest)}
+                      </span>
+                    )}
                   </Link>
                 </DropdownMenuItem>
-              ))}
-
-              <DropdownMenuSeparator />
-              {SYSTEM.map((dest) => (
-                <DropdownMenuItem key={dest.key} asChild>
-                  <Link
-                    href={hrefFor(dest)}
-                    onClick={handleClick(dest)}
-                    className="flex w-full cursor-pointer items-center gap-2"
-                  >
-                    <dest.icon className="h-4 w-4 text-muted-foreground" />
-                    {dest.label}
-                  </Link>
-                </DropdownMenuItem>
+                  ))}
+                </div>
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
@@ -357,30 +395,44 @@ export function TopNav({ activeView, activePath, onSelectView, onNewInvoice }: T
       {mobileOpen && (
         <div className="border-t bg-background md:hidden">
           <div className="container mx-auto space-y-3 px-4 py-4">
-            <div className="grid grid-cols-2 gap-2">
-              {[...PRIMARY, ...WORK, ...MONEY, ...SYSTEM].map((dest) => (
-                <Link
-                  key={dest.key}
-                  href={hrefFor(dest)}
-                  onClick={handleClick(dest)}
-                  aria-current={isActive(dest) ? "page" : undefined}
-                  className={cn(
-                    "flex items-center gap-2 rounded-lg border px-3 py-3 text-sm font-medium transition-colors",
-                    isActive(dest)
-                      ? "border-primary/30 bg-primary/10 text-primary"
-                      : "text-foreground hover:bg-muted"
-                  )}
-                >
-                  <dest.icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-                  <span className="truncate">{dest.label}</span>
-                  {badge(dest) && (
-                    <span className="ml-auto rounded-full bg-orange-500 px-1.5 text-[11px] font-semibold text-white">
-                      {badge(dest)}
-                    </span>
-                  )}
-                </Link>
-              ))}
-            </div>
+            {[
+              { label: "Main", items: PRIMARY },
+              { label: "Reports", items: REPORTS },
+              ...MORE_GROUPS,
+            ].map((group) => (
+              <div key={group.label}>
+                <p className={GROUP_LABEL}>{group.label}</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {group.items.map((dest) => (
+                    <Link
+                      key={dest.key}
+                      href={hrefFor(dest)}
+                      onClick={handleClick(dest)}
+                      aria-current={isActive(dest) ? "page" : undefined}
+                      className={cn(
+                        "flex items-center gap-2 rounded-lg border px-3 py-3 text-sm font-medium transition-colors",
+                        isActive(dest)
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "text-foreground hover:bg-muted"
+                      )}
+                    >
+                      <dest.icon
+                        className={cn(
+                          "h-4 w-4 shrink-0",
+                          isActive(dest) ? "text-primary-foreground" : "text-muted-foreground"
+                        )}
+                      />
+                      <span className="leading-tight">{dest.label}</span>
+                      {badge(dest) && (
+                        <span className="ml-auto rounded-full bg-orange-500 px-1.5 text-[11px] font-semibold text-white">
+                          {badge(dest)}
+                        </span>
+                      )}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            ))}
 
             <div className="flex items-center gap-2 border-t pt-3 sm:hidden">{newInvoiceButton}</div>
 
