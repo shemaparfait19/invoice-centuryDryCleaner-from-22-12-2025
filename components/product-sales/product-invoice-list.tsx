@@ -312,7 +312,7 @@ export function ProductInvoiceList({
           <p className="text-sm text-muted-foreground tabular-nums">
             {formatCurrency(sums.total)}
             {sums.owed > 0 && (
-              <span className="text-red-600"> · owing {formatCurrency(sums.owed)}</span>
+              <span className="font-medium text-destructive"> · owing {formatCurrency(sums.owed)}</span>
             )}
           </p>
         </div>
@@ -340,12 +340,12 @@ export function ProductInvoiceList({
                       <span className="font-semibold">{inv.clientName || "No client"}</span>
                       {phone && <span className="text-xs text-muted-foreground">{phone}</span>}
                       <Badge
-                        className={
+                        variant={
                           paid
-                            ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-100"
+                            ? "success"
                             : inv.paidCash + inv.paidMomo + inv.collected > 0
-                              ? "bg-amber-100 text-amber-800 hover:bg-amber-100"
-                              : "bg-red-100 text-red-800 hover:bg-red-100"
+                              ? "warning"
+                              : "danger"
                         }
                       >
                         {paid
@@ -364,18 +364,18 @@ export function ProductInvoiceList({
                     <div className="text-right tabular-nums">
                       <p className="font-bold">{formatCurrency(inv.total)}</p>
                       {!paid && (
-                        <p className="text-xs text-red-600">owes {formatCurrency(inv.balance)}</p>
+                        <p className="text-xs font-medium text-destructive">owes {formatCurrency(inv.balance)}</p>
                       )}
                     </div>
                     <div className="flex flex-wrap gap-1">
-                      <Button size="sm" variant="outline" onClick={() => setViewing(inv)}>
+                      <Button size="sm" variant="info-outline" onClick={() => setViewing(inv)}>
                         <Eye className="mr-1.5 h-4 w-4" /> View
                       </Button>
                       <Button size="sm" variant="outline" onClick={() => setEditing(inv)}>
                         <Edit className="mr-1.5 h-4 w-4" /> Edit
                       </Button>
                       {!paid && (
-                        <Button size="sm" variant="outline" onClick={() => openCollect(inv)}>
+                        <Button size="sm" variant="success-outline" onClick={() => openCollect(inv)}>
                           <HandCoins className="mr-1.5 h-4 w-4" /> Collect
                         </Button>
                       )}
@@ -390,8 +390,7 @@ export function ProductInvoiceList({
                       </Button>
                       <Button
                         size="sm"
-                        variant="ghost"
-                        className="text-red-600"
+                        variant="destructive-ghost"
                         title="Delete"
                         onClick={() => setDeleting(inv)}
                       >
@@ -535,7 +534,7 @@ export function ProductInvoiceList({
             <Button variant="outline" onClick={() => setCollecting(null)}>
               Cancel
             </Button>
-            <Button onClick={submitCollect} disabled={busyCollect}>
+            <Button variant="success" onClick={submitCollect} disabled={busyCollect}>
               {busyCollect ? "Saving..." : "Save payment"}
             </Button>
           </DialogFooter>
@@ -563,7 +562,7 @@ export function ProductInvoiceList({
                 confirmDelete();
               }}
               disabled={busyDelete}
-              className="bg-red-600 hover:bg-red-700"
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {busyDelete ? "Deleting..." : "Delete"}
             </AlertDialogAction>

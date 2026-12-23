@@ -667,7 +667,7 @@ export function ProductInvoiceForm({
                           type="button"
                           variant="ghost"
                           size="icon"
-                          className="h-8 w-8 text-red-600"
+                          className="h-8 w-8 text-destructive hover:bg-destructive-soft"
                           title="Remove item"
                           onClick={() => removeLine(line)}
                         >
@@ -795,12 +795,12 @@ export function ProductInvoiceForm({
             <Button
               type="button"
               variant="outline"
-              className="w-full border-dashed"
+              className="w-full border-dashed bg-secondary/40"
               onClick={() => setLines((all) => [...all, emptyLine()])}
             >
               <Plus className="mr-2 h-4 w-4" /> Add item
             </Button>
-            <div className="flex items-center justify-between rounded-lg bg-muted/50 px-4 py-3">
+            <div className="flex items-center justify-between rounded-lg border border-primary/20 bg-secondary px-4 py-3 text-secondary-foreground">
               <span className="font-semibold">Total amount</span>
               <span className="text-xl font-bold tabular-nums">{formatCurrency(total)}</span>
             </div>
@@ -850,7 +850,7 @@ export function ProductInvoiceForm({
             </div>
             <div className="flex justify-between border-t pt-1 font-semibold">
               <span>Balance owed</span>
-              <span className={balance > 0 ? "text-red-600" : ""}>{formatCurrency(balance)}</span>
+              <span className={balance > 0 ? "text-destructive" : "text-success"}>{formatCurrency(balance)}</span>
             </div>
           </div>
         </Section>
@@ -874,7 +874,12 @@ export function ProductInvoiceForm({
             Cancel
           </Button>
         )}
-        <Button onClick={submit} disabled={saving} className="h-11 text-base sm:min-w-[16rem]">
+        <Button
+          onClick={submit}
+          disabled={saving}
+          variant={isEdit ? "default" : "action"}
+          className="h-11 text-base sm:min-w-[16rem]"
+        >
           <Save className="mr-2 h-4 w-4" />
           {saving
             ? "Saving..."

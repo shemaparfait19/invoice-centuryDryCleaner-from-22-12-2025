@@ -151,7 +151,8 @@ export function TopNav({ activeView, activePath, onSelectView, onNewInvoice }: T
   const newInvoiceButton = (
     <Button
       size="sm"
-      className="h-9 gap-2 shadow-sm"
+      variant="action"
+      className="h-9 gap-2"
       onClick={onNewInvoice ? () => onNewInvoice() : undefined}
       asChild={!onNewInvoice}
       disabled={!isOnline}
@@ -201,7 +202,7 @@ export function TopNav({ activeView, activePath, onSelectView, onNewInvoice }: T
               className={cn(
                 "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
                 isActive(dest)
-                  ? "bg-primary/10 text-primary"
+                  ? "bg-primary text-primary-foreground shadow-sm"
                   : "text-slate-700 hover:bg-accent hover:text-primary"
               )}
             >

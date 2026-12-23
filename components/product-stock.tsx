@@ -66,10 +66,10 @@ const priceOf = (row: { product: string; size: string | null }) =>
   row.size ? sizesFor(row.product).find((s) => s.label === row.size)?.price ?? null : null;
 
 function statusOf(closing: number) {
-  if (closing < 0) return { label: "Check count", tone: "bg-red-100 text-red-800" };
-  if (closing === 0) return { label: "Out of stock", tone: "bg-red-100 text-red-800" };
-  if (closing <= LOW) return { label: "Low", tone: "bg-amber-100 text-amber-800" };
-  return { label: "OK", tone: "bg-emerald-100 text-emerald-800" };
+  if (closing < 0) return { label: "Check count", tone: "danger" as const };
+  if (closing === 0) return { label: "Out of stock", tone: "danger" as const };
+  if (closing <= LOW) return { label: "Low", tone: "warning" as const };
+  return { label: "OK", tone: "success" as const };
 }
 
 function Stat({ label, value, tone }: { label: string; value: string; tone?: string }) {
@@ -415,7 +415,7 @@ export function ProductStock({ embedded = false }: { embedded?: boolean }) {
                 : `Adds to ${stockName(product, size)}.`}
             </p>
           )}
-          <Button className="mt-3" onClick={save} disabled={saving || !ready}>
+          <Button variant="action" className="mt-3" onClick={save} disabled={saving || !ready}>
             {saving ? "Saving..." : "Add to stock"}
           </Button>
         </div>
@@ -485,10 +485,10 @@ export function ProductStock({ embedded = false }: { embedded?: boolean }) {
                         <td className={`${cell} font-medium`}>{r.product}</td>
                         <td className={cell}>{r.size || "—"}</td>
                         <td className={`${cell} text-right tabular-nums`}>{r.opening}</td>
-                        <td className={`${cell} text-right tabular-nums text-emerald-700`}>
+                        <td className={`${cell} text-right tabular-nums text-success`}>
                           {r.made ? `+${r.made}` : 0}
                         </td>
-                        <td className={`${cell} text-right tabular-nums text-red-600`}>
+                        <td className={`${cell} text-right tabular-nums text-destructive`}>
                           {r.sold ? `−${r.sold}` : 0}
                         </td>
                         <td
@@ -507,7 +507,7 @@ export function ProductStock({ embedded = false }: { embedded?: boolean }) {
                         <td className={`${cell} whitespace-nowrap`}>{shortDate(r.lastMadeAt)}</td>
                         <td className={`${cell} whitespace-nowrap`}>{shortDate(r.lastSoldAt)}</td>
                         <td className={cell}>
-                          <Badge className={`${st.tone} hover:${st.tone}`}>{st.label}</Badge>
+                          <Badge variant={st.tone}>{st.label}</Badge>
                         </td>
                       </tr>
                     );
@@ -602,7 +602,7 @@ export function ProductStock({ embedded = false }: { embedded?: boolean }) {
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="text-red-600"
+                          className="text-destructive hover:bg-destructive-soft"
                           onClick={() => setDeleting(r)}
                           title="Delete"
                         >
@@ -682,7 +682,7 @@ export function ProductStock({ embedded = false }: { embedded?: boolean }) {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmDelete} className="bg-red-600 hover:bg-red-700">
+            <AlertDialogAction onClick={confirmDelete} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
               Delete
             </AlertDialogAction>
           </AlertDialogFooter>

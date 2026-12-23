@@ -645,11 +645,7 @@ export function ProductSales() {
               <Tag className="mr-2 h-4 w-4" /> Item list &amp; sizes
             </Button>
           </Link>
-          <Button
-            size="sm"
-            onClick={() => setPageTab("new")}
-            className="bg-amber-500 text-amber-950 shadow-sm hover:bg-amber-400 focus-visible:ring-amber-500"
-          >
+          <Button size="sm" variant="action" onClick={() => setPageTab("new")}>
             <FilePlus className="mr-2 h-4 w-4" /> New product invoice
           </Button>
         </div>

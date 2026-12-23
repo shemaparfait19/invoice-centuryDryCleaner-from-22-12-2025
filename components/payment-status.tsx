@@ -58,16 +58,16 @@ export function PaymentStatusBadge({
   const { balanceDue, amountPaid, percent } = getPaymentFacts(invoice);
 
   if (balanceDue <= 0) {
-    return <Badge className={`bg-green-600 text-white hover:bg-green-600 ${className}`}>Paid</Badge>;
+    return <Badge variant="success" className={className}>Paid</Badge>;
   }
   if (amountPaid > 0) {
     return (
-      <Badge className={`bg-blue-600 text-white hover:bg-blue-600 ${className}`}>
+      <Badge variant="warning" className={className}>
         Partial · {percent}%
       </Badge>
     );
   }
-  return <Badge className={`bg-orange-500 text-white hover:bg-orange-500 ${className}`}>Unpaid</Badge>;
+  return <Badge variant="danger" className={className}>Unpaid</Badge>;
 }
 
 // The actual method(s) money came in on — derived from the real payment

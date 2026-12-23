@@ -361,13 +361,13 @@ export function InvoiceList({ onEdit }: InvoiceListProps) {
   const getStatusColor = (status: string) => {
     switch (status) {
       case "completed":
-        return "bg-green-600 text-white";
+        return "border-transparent bg-success-soft text-success-soft-foreground hover:bg-success-soft";
       case "pending":
-        return "bg-amber-600 text-white";
+        return "border-transparent bg-warning-soft text-warning-soft-foreground hover:bg-warning-soft";
       case "cancelled":
-        return "bg-red-600 text-white";
+        return "border-transparent bg-destructive-soft text-destructive-soft-foreground hover:bg-destructive-soft";
       default:
-        return "bg-gray-600 text-white";
+        return "border-transparent bg-muted text-muted-foreground hover:bg-muted";
     }
   };
 
@@ -583,7 +583,7 @@ export function InvoiceList({ onEdit }: InvoiceListProps) {
 
                 <div className="flex flex-wrap gap-2 pt-2 border-t">
                   <Button
-                    variant="outline"
+                    variant="info-outline"
                     size="sm"
                     onClick={() => setViewInvoice(invoice)}
                     className="flex-1 sm:flex-none"
