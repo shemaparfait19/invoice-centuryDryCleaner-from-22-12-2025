@@ -17,6 +17,8 @@ export type ProductSaleReceiptData = {
   collected?: number;
   clientName?: string | null;
   clientPhone?: string | null;
+  // Product invoice number, e.g. "P-E35B1B".
+  number?: string;
   // Several products bought together; when absent the sale is one line.
   lines?: { description: string; quantity: number; totalPrice: number }[];
 };
@@ -53,13 +55,20 @@ export const ProductSaleReceipt = forwardRef<
         WebkitPrintColorAdjust: "exact",
       }}
     >
-      <div className="border-b-4 border-black pb-3 mb-4 flex items-start justify-between">
+      <div className="border-b-4 border-black pb-4 mb-6 flex items-start justify-between">
         <div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/placeholder-logo.png"
+            alt="Century logo"
+            className="mb-2"
+            style={{ height: "80px", width: "auto" }}
+          />
           <h1
-            className="font-black tracking-wider"
-            style={{ fontSize: "26px", fontWeight: 900 }}
+            className="font-black tracking-wider mb-1"
+            style={{ fontSize: "32px", fontWeight: 900 }}
           >
-            RECEIPT
+            {sale.lines?.length ? "INVOICE" : "RECEIPT"}
           </h1>
           <h2 style={{ fontSize: "18px", fontWeight: 700 }}>
             Century Dry Cleaner
@@ -67,8 +76,8 @@ export const ProductSaleReceipt = forwardRef<
           <p className="text-xs">Products &amp; cleaning supplies</p>
         </div>
         <div className="text-right">
-          <div style={{ fontSize: "18px", fontWeight: 700 }}>
-            #{sale.id.slice(0, 8).toUpperCase()}
+          <div style={{ fontSize: "28px", fontWeight: 900 }}>
+            #{sale.number || sale.id.slice(0, 8).toUpperCase()}
           </div>
           <p style={{ fontSize: "13px", fontWeight: 600 }}>
             Date: {new Date(sale.soldAt).toLocaleDateString()}

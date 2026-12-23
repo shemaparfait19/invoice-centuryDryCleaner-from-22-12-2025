@@ -11,7 +11,30 @@ import {
   type ProductSaleReceiptData,
 } from "@/components/product-sale-receipt";
 
-export function generateProductSalePDF(sale: ProductSaleReceiptData): void {
+// The Century logo as a data URL, loaded once.
+let logoData: Promise<{ url: string; w: number; h: number } | null> | null = null;
+function loadLogo() {
+  if (!logoData) {
+    logoData = new Promise((resolve) => {
+      if (typeof window === "undefined") return resolve(null);
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        const scale = 240 / img.height;
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = 240;
+        canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve({ url: canvas.toDataURL("image/png"), w: canvas.width, h: canvas.height });
+      };
+      img.onerror = () => resolve(null);
+      img.src = "/placeholder-logo.png";
+    });
+  }
+  return logoData;
+}
+
+export async function generateProductSalePDF(sale: ProductSaleReceiptData): Promise<void> {
+  const logo = await loadLogo();
   const doc = new jsPDF({ orientation: "p", unit: "mm", format: "a4" });
 
   const left = 15;
@@ -23,19 +46,26 @@ export function generateProductSalePDF(sale: ProductSaleReceiptData): void {
   const status =
     balance <= 0 ? "PAID" : paid > 0 ? "PARTLY PAID" : "ON CREDIT";
 
-  // Header
+  // Header: logo, title, shop name (as on the dry-cleaning invoice)
+  let headY = 12;
+  if (logo) {
+    const h = 20;
+    doc.addImage(logo.url, "PNG", left, headY, (logo.w / logo.h) * h, h);
+    headY += h + 2;
+  }
   doc.setFont("helvetica", "bold");
   doc.setFontSize(24);
-  doc.text("RECEIPT", left, 24);
+  doc.text(sale.lines?.length ? "INVOICE" : "RECEIPT", left, headY + 8);
   doc.setFontSize(15);
-  doc.text("Century Dry Cleaner", left, 32);
+  doc.text("Century Dry Cleaner", left, headY + 15);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
-  doc.text("Products & cleaning supplies", left, 37);
+  doc.text("Products & cleaning supplies", left, headY + 20);
+  const shift = headY - 12 + 3; // move everything below down past the logo
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(13);
-  doc.text(`#${sale.id.slice(0, 8).toUpperCase()}`, right, 22, {
+  doc.text(`#${sale.number || sale.id.slice(0, 8).toUpperCase()}`, right, 22, {
     align: "right",
   });
   doc.setFont("helvetica", "normal");
@@ -48,29 +78,29 @@ export function generateProductSalePDF(sale: ProductSaleReceiptData): void {
   });
 
   doc.setLineWidth(0.8);
-  doc.line(left, 42, right, 42);
+  doc.line(left, 42 + shift, right, 42 + shift);
 
   // Customer and payment state
   doc.setFont("helvetica", "bold");
   doc.setFontSize(10);
-  doc.text("CUSTOMER", left, 52);
-  doc.text("PAYMENT", 110, 52);
+  doc.text("CUSTOMER", left, 52 + shift);
+  doc.text("PAYMENT", 110, 52 + shift);
   doc.setFont("helvetica", "normal");
   doc.setLineWidth(0.3);
-  doc.line(left, 54, 95, 54);
-  doc.line(110, 54, right, 54);
+  doc.line(left, 54 + shift, 95, 54 + shift);
+  doc.line(110, 54 + shift, right, 54 + shift);
   doc.setFontSize(12);
-  doc.text(sale.clientName || "Walk-in customer", left, 61);
+  doc.text(sale.clientName || "Walk-in customer", left, 61 + shift);
   if (sale.clientPhone) {
     doc.setFontSize(10);
-    doc.text(sale.clientPhone, left, 66);
+    doc.text(sale.clientPhone, left, 66 + shift);
     doc.setFontSize(12);
   }
   doc.setFont("helvetica", "bold");
-  doc.text(status, 110, 61);
+  doc.text(status, 110, 61 + shift);
 
   // The item
-  const tableTop = 72;
+  const tableTop = 72 + shift;
   doc.setFontSize(10);
   doc.setFillColor(240, 240, 240);
   doc.rect(left, tableTop, right - left, 8, "F");

@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Copy,
   Download,
   Edit,
   Eye,
@@ -43,6 +44,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import { toast } from "@/hooks/use-toast";
 import { formatCurrency, getLocalDateString } from "@/lib/utils";
 import { addDaysYmd, addExtraSalePayment, getDayRangeIso } from "@/lib/daily-cash-report";
@@ -69,6 +77,7 @@ const toNumber = (v: string) => Number(v.replace(/[^0-9.]/g, "")) || 0;
 export function receiptOf(inv: ProductInvoice, phone?: string | null): ProductSaleReceiptData {
   return {
     id: inv.key,
+    number: inv.number,
     soldAt: inv.soldAt,
     description: inv.lines.map((l) => l.description).join(", "),
     quantity: inv.lines.reduce((n, l) => n + l.quantity, 0),
@@ -323,12 +332,15 @@ export function ProductInvoiceList({
           </p>
         )}
 
-        <ul className="divide-y">
-          {shown.map((inv) => {
+        <ul className="sm:hidden">
+          {shown.map((inv, index) => {
             const paid = inv.balance <= 0.5;
             const phone = phoneOf(inv);
             return (
-              <li key={inv.key} className="px-4 py-3">
+              <li
+                key={inv.key}
+                className={`px-4 py-3 ${index > 0 ? "border-t-2 border-slate-800/80" : ""}`}
+              >
                 <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                   <button
                     type="button"
@@ -403,6 +415,127 @@ export function ProductInvoiceList({
             );
           })}
         </ul>
+
+        {/* Desktop: a table like the dry-cleaning invoices. Click a row to
+            open it; right-click for every action. */}
+        {shown.length > 0 && (
+          <div className="hidden overflow-x-auto sm:block">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b-2 border-slate-800 bg-secondary/60 text-left text-secondary-foreground">
+                  <th className="p-3 font-semibold">Invoice ID</th>
+                  <th className="p-3 font-semibold">Client</th>
+                  <th className="p-3 font-semibold">Date</th>
+                  <th className="p-3 font-semibold">Items</th>
+                  <th className="p-3 text-right font-semibold">Amount</th>
+                  <th className="p-3 font-semibold">Payment</th>
+                  <th className="p-3 text-right font-semibold">Balance</th>
+                  <th className="p-3 font-semibold">Notes</th>
+                  <th className="p-3" />
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((inv, index) => {
+                  const paid = inv.balance <= 0.5;
+                  const partly = !paid && inv.paidCash + inv.paidMomo + inv.collected > 0;
+                  const phone = phoneOf(inv);
+                  return (
+                    <ContextMenu key={inv.key}>
+                      <ContextMenuTrigger asChild>
+                        <tr
+                          className={`cursor-pointer align-top transition-colors hover:bg-primary/5 ${
+                            index > 0 ? "border-t-2 border-slate-800/80" : ""
+                          }`}
+                          onClick={() => setViewing(inv)}
+                          title="Click to open · right-click for more"
+                        >
+                          <td className="p-3 font-mono text-xs font-semibold">{inv.number}</td>
+                          <td className="p-3">
+                            <p className="font-medium">{inv.clientName || "No client"}</p>
+                            {phone && <p className="text-xs text-muted-foreground">{phone}</p>}
+                          </td>
+                          <td className="whitespace-nowrap p-3">{when(inv.soldAt)}</td>
+                          <td className="max-w-[18rem] p-3">
+                            {inv.lines.map((l) => (
+                              <p key={l.id} className="truncate">
+                                {l.quantity} × {l.description}
+                              </p>
+                            ))}
+                          </td>
+                          <td className="p-3 text-right font-semibold tabular-nums">
+                            {formatCurrency(inv.total)}
+                          </td>
+                          <td className="p-3">
+                            <Badge variant={paid ? "success" : partly ? "warning" : "danger"}>
+                              {paid ? "Paid" : partly ? "Partly paid" : "On credit"}
+                            </Badge>
+                          </td>
+                          <td
+                            className={`p-3 text-right tabular-nums ${
+                              paid ? "text-muted-foreground" : "font-semibold text-destructive"
+                            }`}
+                          >
+                            {paid ? "—" : formatCurrency(inv.balance)}
+                          </td>
+                          <td className="max-w-[12rem] p-3">
+                            {inv.notes ? (
+                              <p
+                                className="truncate rounded border border-info/30 bg-info-soft px-2 py-1 text-xs text-info-soft-foreground"
+                                title={inv.notes}
+                              >
+                                {inv.notes}
+                              </p>
+                            ) : null}
+                          </td>
+                          <td className="p-3" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex justify-end gap-1">
+                              {!paid && (
+                                <Button size="sm" variant="success-outline" onClick={() => openCollect(inv)}>
+                                  <HandCoins className="mr-1.5 h-4 w-4" /> Collect
+                                </Button>
+                              )}
+                              <Button size="sm" variant="outline" onClick={() => setEditing(inv)}>
+                                <Edit className="mr-1.5 h-4 w-4" /> Edit
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      </ContextMenuTrigger>
+                      <ContextMenuContent className="w-52">
+                        <ContextMenuItem onClick={() => setViewing(inv)}>
+                          <Eye className="mr-2 h-4 w-4" /> View invoice
+                        </ContextMenuItem>
+                        <ContextMenuItem onClick={() => setEditing(inv)}>
+                          <Edit className="mr-2 h-4 w-4" /> Edit
+                        </ContextMenuItem>
+                        {!paid && (
+                          <ContextMenuItem onClick={() => openCollect(inv)}>
+                            <HandCoins className="mr-2 h-4 w-4" /> Collect money
+                          </ContextMenuItem>
+                        )}
+                        <ContextMenuItem onClick={() => download(inv)}>
+                          <Download className="mr-2 h-4 w-4" /> Download PDF
+                        </ContextMenuItem>
+                        {phone && (
+                          <ContextMenuItem onClick={() => navigator.clipboard?.writeText(phone)}>
+                            <Copy className="mr-2 h-4 w-4" /> Copy phone
+                          </ContextMenuItem>
+                        )}
+                        <ContextMenuSeparator />
+                        <ContextMenuItem
+                          onClick={() => setDeleting(inv)}
+                          className="text-destructive focus:bg-destructive-soft focus:text-destructive-soft-foreground"
+                        >
+                          <Trash2 className="mr-2 h-4 w-4" /> Delete
+                        </ContextMenuItem>
+                      </ContextMenuContent>
+                    </ContextMenu>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* --- view ------------------------------------------------------------ */}
