@@ -45,6 +45,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ProductReport } from "@/components/product-sales/product-report";
 import {
   ProductSaleReceipt,
   type ProductSaleReceiptData,
@@ -80,8 +81,8 @@ import {
 import { categoryFor, soldAtFor } from "@/lib/product-invoices";
 import { ProductStock } from "@/components/product-stock";
 
-type PageTab = "new" | "invoices" | "daily" | "stock";
-const PAGE_TABS: PageTab[] = ["new", "invoices", "daily", "stock"];
+type PageTab = "new" | "invoices" | "daily" | "report" | "stock";
+const PAGE_TABS: PageTab[] = ["new", "invoices", "daily", "report", "stock"];
 import {
   PRODUCT_OPTIONS_ID,
   SaleTable,
@@ -657,6 +658,7 @@ export function ProductSales() {
             <TabsTrigger id="tab-new" value="new">New invoice</TabsTrigger>
             <TabsTrigger id="tab-invoices" value="invoices">Invoices</TabsTrigger>
             <TabsTrigger id="tab-daily" value="daily">Daily sales &amp; debts</TabsTrigger>
+            <TabsTrigger id="tab-report" value="report">Report</TabsTrigger>
             <TabsTrigger id="tab-stock" value="stock">Stock</TabsTrigger>
           </TabsList>
 
@@ -689,6 +691,10 @@ export function ProductSales() {
                 refresh();
               }}
             />
+          </TabsContent>
+
+          <TabsContent id="report" value="report">
+            <ProductReport />
           </TabsContent>
 
           <TabsContent id="daily" value="daily">
