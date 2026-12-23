@@ -34,6 +34,8 @@ import {
   type ProductInvoice,
   type SaveInput,
 } from "@/lib/product-invoices";
+import { SELL_FROM_STOCK_ONLY, getSetting } from "@/lib/app-settings";
+import { fetchStock, stockKey } from "@/lib/product-stock";
 
 export type ClientOption = { id: string; name: string; phone: string };
 type PayMode = "cash" | "momo" | "split" | "credit";
@@ -186,6 +188,26 @@ export function ProductInvoiceForm({
   const nameInput = useRef<HTMLInputElement>(null);
   const firstProduct = useRef<HTMLInputElement>(null);
 
+  // --- "sell only from stock" (switched on in /admin) ----------------------
+  const [stockOnly, setStockOnly] = useState(false);
+  const [stockLeft, setStockLeft] = useState<Map<string, number>>(new Map());
+  const loadStock = async (): Promise<{ on: boolean; left: Map<string, number> }> => {
+    const { value } = await getSetting(SELL_FROM_STOCK_ONLY, false);
+    const on = Boolean(value);
+    let left = new Map<string, number>();
+    if (on) {
+      const { rows } = await fetchStock();
+      left = new Map(rows.map((r) => [stockKey(r.name), r.closing]));
+    }
+    setStockOnly(on);
+    setStockLeft(left);
+    return { on, left };
+  };
+  useEffect(() => {
+    loadStock().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // --- keep the draft of a new invoice on this device ----------------------
   const loaded = useRef(false);
   useEffect(() => {
@@ -330,6 +352,34 @@ export function ProductInvoiceForm({
     setLines((all) => all.filter((l) => l.key !== line.key));
   };
 
+  // How many of this product+size this invoice may use: what is in stock,
+  // plus what this invoice already took when it was first saved.
+  const availableFor = (name: string, left: Map<string, number>) => {
+    const k = stockKey(name);
+    if (!left.has(k)) return null; // not in stock at all
+    const already = (editing?.lines || [])
+      .filter((l) => stockKey(l.description) === k)
+      .reduce((n, l) => n + l.quantity, 0);
+    return (left.get(k) || 0) + already;
+  };
+  const wantedFor = (name: string) =>
+    lines
+      .filter((l) => l.product && stockKey(describe(l)) === stockKey(name))
+      .reduce((n, l) => n + qtyOf(l), 0);
+  const stockProblems = (left: Map<string, number>) => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const l of lines.filter((x) => x.product)) {
+      const name = describe(l);
+      if (seen.has(stockKey(name))) continue;
+      seen.add(stockKey(name));
+      const have = availableFor(name, left);
+      if (have === null) out.push(`${name} is not in stock`);
+      else if (wantedFor(name) > have) out.push(`${name}: only ${Math.max(0, have)} left`);
+    }
+    return out;
+  };
+
   const filled = lines.filter((l) => l.product);
   const total = filled.reduce((sum, l) => sum + lineTotal(l), 0);
   const collected = filled.reduce((sum, l) => sum + l.collected, 0);
@@ -434,6 +484,14 @@ export function ProductInvoiceForm({
 
     setSaving(true);
     try {
+      // Re-read the rule and the stock right now, not from when the page opened.
+      const rule = await loadStock();
+      if (rule.on) {
+        const problems = stockProblems(rule.left);
+        if (problems.length > 0) {
+          throw new Error(`Products must come from stock. ${problems.join("; ")}.`);
+        }
+      }
       const client = await ensureClient();
       const input: SaveInput = {
         ...draft,
@@ -465,7 +523,14 @@ export function ProductInvoiceForm({
     <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
       {!isEdit && (
         <div className="flex items-center justify-between border-b bg-muted/40 px-4 py-3 sm:px-6">
-          <p className="text-lg font-semibold">New product invoice</p>
+          <p className="text-lg font-semibold">
+            New product invoice
+            {stockOnly && (
+              <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 align-middle text-xs font-medium text-amber-800">
+                Sold from stock only
+              </span>
+            )}
+          </p>
           {restored && (
             <span className="flex items-center gap-2 text-xs text-amber-700">
               Unsaved invoice restored
@@ -713,6 +778,17 @@ export function ProductInvoiceForm({
                       ? "Enter the unit price"
                       : `${qty} × ${formatCurrency(toNumber(line.unitPrice))} = ${formatCurrency(lineTotal(line))}`}
                   </p>
+                  {stockOnly && line.product && (() => {
+                    const have = availableFor(describe(line), stockLeft);
+                    const short = have === null || wantedFor(describe(line)) > have;
+                    return (
+                      <p className={`mt-1 text-xs font-medium ${short ? "text-red-600" : "text-emerald-700"}`}>
+                        {have === null
+                          ? `${describe(line)} is not in stock — add it in the Stock tab first`
+                          : `In stock: ${Math.max(0, have)}${short ? " — not enough" : ""}`}
+                      </p>
+                    );
+                  })()}
                 </div>
               );
             })}

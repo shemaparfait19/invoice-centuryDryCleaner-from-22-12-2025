@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import Link from "next/link";
+import { AdminStockRule } from "@/components/admin-stock-rule";
 
 export default function AdminGate() {
   const [code, setCode] = useState("");
@@ -64,6 +65,9 @@ export default function AdminGate() {
   return (
     <div className="container mx-auto px-4 py-8 space-y-6">
       <h1 className="text-2xl font-bold">Admin Portal</h1>
+      <div className="max-w-xl">
+        <AdminStockRule />
+      </div>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Link href="/admin/reports">
           <Card className="hover:bg-accent cursor-pointer">

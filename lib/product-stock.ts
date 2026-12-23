@@ -47,7 +47,8 @@ export interface UntrackedSale {
 }
 
 // Each size is its own stock line: "Omo (1L)" and "Omo (Box)" never mix.
-const keyOf = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
+export const stockKey = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
+const keyOf = stockKey;
 
 export function splitStockName(name: string): { product: string; size: string | null } {
   const m = name.trim().match(/^(.*?)\s*\(([^)]*)\)\s*$/);
