@@ -78,8 +78,10 @@ import {
   receiptOf,
 } from "@/components/product-sales/product-invoice-list";
 import { categoryFor, soldAtFor } from "@/lib/product-invoices";
+import { ProductStock } from "@/components/product-stock";
 
-type PageTab = "new" | "invoices" | "daily";
+type PageTab = "new" | "invoices" | "daily" | "stock";
+const PAGE_TABS: PageTab[] = ["new", "invoices", "daily", "stock"];
 import {
   PRODUCT_OPTIONS_ID,
   SaleTable,
@@ -188,7 +190,24 @@ export function ProductSales() {
   // don't exist, so sales are recorded without a client rather than failing.
   const [clients, setClients] = useState<ClientOption[]>([]);
   const [clientFieldsReady, setClientFieldsReady] = useState(true);
-  const [pageTab, setPageTab] = useState<PageTab>("new");
+  // The open tab lives in the address (?tab=stock), so a reload or a shared
+  // link opens the same tab.
+  const [pageTab, setPageTabState] = useState<PageTab>("new");
+  useEffect(() => {
+    const read = () => {
+      const t = new URLSearchParams(window.location.search).get("tab") as PageTab | null;
+      setPageTabState(t && PAGE_TABS.includes(t) ? t : "new");
+    };
+    read();
+    window.addEventListener("popstate", read);
+    return () => window.removeEventListener("popstate", read);
+  }, []);
+  const setPageTab = useCallback((t: PageTab) => {
+    setPageTabState(t);
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", t);
+    window.history.replaceState(null, "", url.toString());
+  }, []);
   const [reloadToken, setReloadToken] = useState(0);
   const saveClientLocally = useCallback(
     (client: ClientOption) =>
@@ -626,7 +645,11 @@ export function ProductSales() {
               <Tag className="mr-2 h-4 w-4" /> Item list &amp; sizes
             </Button>
           </Link>
-          <Button size="sm" onClick={() => setPageTab("new")}>
+          <Button
+            size="sm"
+            onClick={() => setPageTab("new")}
+            className="bg-amber-500 text-amber-950 shadow-sm hover:bg-amber-400 focus-visible:ring-amber-500"
+          >
             <FilePlus className="mr-2 h-4 w-4" /> New product invoice
           </Button>
         </div>
@@ -634,13 +657,14 @@ export function ProductSales() {
 
       <div className="container mx-auto px-4 pb-10">
         <Tabs value={pageTab} onValueChange={(v) => setPageTab(v as PageTab)}>
-          <TabsList className="mb-4">
-            <TabsTrigger value="new">New invoice</TabsTrigger>
-            <TabsTrigger value="invoices">Invoices</TabsTrigger>
-            <TabsTrigger value="daily">Daily sales &amp; debts</TabsTrigger>
+          <TabsList className="mb-4 h-auto flex-wrap">
+            <TabsTrigger id="tab-new" value="new">New invoice</TabsTrigger>
+            <TabsTrigger id="tab-invoices" value="invoices">Invoices</TabsTrigger>
+            <TabsTrigger id="tab-daily" value="daily">Daily sales &amp; debts</TabsTrigger>
+            <TabsTrigger id="tab-stock" value="stock">Stock</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="new" forceMount className="data-[state=inactive]:hidden">
+          <TabsContent id="new" value="new" forceMount className="data-[state=inactive]:hidden">
             <div className="mx-auto max-w-4xl">
               <ProductInvoiceForm
                 clients={clients}
@@ -657,7 +681,7 @@ export function ProductSales() {
             </div>
           </TabsContent>
 
-          <TabsContent value="invoices">
+          <TabsContent id="invoices" value="invoices">
             <ProductInvoiceList
               clients={clients}
               catalogReady={catalogReady}
@@ -671,7 +695,7 @@ export function ProductSales() {
             />
           </TabsContent>
 
-          <TabsContent value="daily">
+          <TabsContent id="daily" value="daily">
             <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
           <Button
             variant={isToday ? "default" : "outline"}
@@ -1000,6 +1024,10 @@ export function ProductSales() {
               </TabsContent>
             </Tabs>
           </div>
+          </TabsContent>
+
+          <TabsContent id="stock" value="stock">
+            <ProductStock embedded />
           </TabsContent>
         </Tabs>
       </div>
